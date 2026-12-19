@@ -46,7 +46,7 @@ them); button state and form validation stay with the surrounding closure / form
 
 | Event | Bubbles | Cancelable | Detail |
 |---|---|---|---|
-| `btn-action` (or custom `event`) | yes | no | none |
+| `btn-action` (or custom `event`) | yes | no | `{ source }` — the button itself, so a `<target-closure>` reached through `target-id` still reads its `getBtnData()` |
 
 `<target-closure>` reads the button's `getBtnData()` to extract
 `ct-role`, `closure-template` and `data-*` fields when handling the event.
@@ -498,7 +498,10 @@ class ClosureBtn extends HTMLElement {
     const targetId = this.getAttribute('target-id') || '';
     const dest = targetId ? document.getElementById(targetId) : this;
     if (dest) {
-      dest.dispatchEvent(new CustomEvent(eventName, { bubbles: true }));
+      // detail.source: with target-id the event starts at another element (a
+      // <target-closure>), which then finds the button and its getBtnData()
+      // here, as it does for <closure-btn-item>
+      dest.dispatchEvent(new CustomEvent(eventName, { bubbles: true, detail: { source: this } }));
     }
   }
 
