@@ -312,6 +312,30 @@ function closureExpandMacros(value, enabled, isUrl) {
   });
 }
 
+// closureFieldNames(el): the list of `field-names="A,b"` that applies to `el` —
+// its own, or that of the nearest element that contains it — as a map from
+// each name in lower case to the name as listed. An HTML parser lower-cases
+// attribute names, so the case of a field written `data-KitchenId` is lost
+// before any component reads it; the list gives it back. Empty with no list.
+function closureFieldNames(el) {
+  var names = Object.create(null); // no inherited keys: a field may be called "constructor"
+  var holder = (el && el.closest) ? el.closest('[field-names]') : null;
+  if (!holder) return names;
+  (holder.getAttribute('field-names') || '').split(',').forEach(function(listed) {
+    listed = listed.trim();
+    var key = listed.toLowerCase();
+    if (listed && !(key in names)) names[key] = listed;
+  });
+  return names;
+}
+
+// closureFieldName(names, name): `name` as it must be sent — its spelling in
+// `names` (from closureFieldNames) when listed, case ignored; itself otherwise.
+function closureFieldName(names, name) {
+  var listed = names[String(name).toLowerCase()];
+  return listed === undefined ? name : listed;
+}
+
 function applyWidthRange(el) {
   var wr = el.getAttribute('wr');
   if (!wr) return;
@@ -726,6 +750,154 @@ customElements.define('signal-event', class extends HTMLElement {
 });
 
 
+class ClosureBind extends HTMLElement {
+  connectedCallback() {
+    // Writing only into other elements it never renders; as one of its own
+    // targets it is a plain inline element.
+    this.style.display = this._isOwn() ? '' : 'none';
+    this._bind();
+    ClosureBind._whileParsing(this);
+    // watch-event: storage does not notify the window that changes it, so the
+    // page says when to read again. One listener per connection.
+    const watch = this.getAttribute('watch-event');
+    if (watch && !this._watch) {
+      this._watch = { name: watch, handler: () => this._bind() };
+      document.addEventListener(watch, this._watch.handler);
+    }
+  }
+
+  disconnectedCallback() {
+    if (ClosureBind._parsing) ClosureBind._parsing.binds.delete(this);
+    if (this._watch) {
+      document.removeEventListener(this._watch.name, this._watch.handler);
+      this._watch = null;
+    }
+  }
+
+  // While the document is being parsed, one observer for every <closure-bind>:
+  // each change of the document binds them all again, in document order. So a
+  // target is written the moment the parser adds it — and again when its own
+  // default content follows — instead of showing that default until the end;
+  // and an element that is its own target, which connects before its content
+  // exists, does not end up with its default after the value.
+  // The records their own writes leave are dropped: bindings never set each
+  // other off, whatever they write.
+  static _whileParsing(el) {
+    if (document.readyState !== 'loading') return;
+    let w = ClosureBind._parsing;
+    if (!w) {
+      w = ClosureBind._parsing = { binds: new Set(), observer: null };
+      const all = () => w.binds.forEach(b => { if (b.isConnected) b._bind(); });
+      w.observer = new MutationObserver(() => {
+        all();
+        w.observer.takeRecords();
+      });
+      w.observer.observe(document, { childList: true, characterData: true, subtree: true });
+      document.addEventListener('DOMContentLoaded', () => {
+        w.observer.disconnect();
+        ClosureBind._parsing = null;
+        all();
+      }, { once: true });
+    }
+    w.binds.add(el);
+  }
+
+  // Reads the value and writes it into every target — the element itself when
+  // it names none. With no value the targets are left as they are: their own
+  // markup is the default.
+  _bind() {
+    const value = this._value();
+    if (value === null) return;
+    const attr = this.getAttribute('target-attribute');
+    this._targets().forEach(el => this._write(el, value, attr));
+  }
+
+  // Into `target-attribute` when there is one, as content otherwise — and only
+  // what is not there already: while the document is parsed this runs on every
+  // change of it.
+  _write(el, value, attr) {
+    if (attr) {
+      if (el.getAttribute(attr) !== value) el.setAttribute(attr, value);
+      return;
+    }
+    if (!this._written) this._written = new WeakMap();
+    const last = this._written.get(el);
+    if (last && last.value === value && last.html === el.innerHTML) return;
+    closureBindWrite(el, value);   // shared writer (closure_helper_functions.js)
+    this._written.set(el, { value: value, html: el.innerHTML });
+  }
+
+  // The first key that exists: sessionStorage (`session-storage`), then
+  // localStorage (`local-storage`). Storage access can throw (private window,
+  // blocked site data): that counts as "no key".
+  _value() {
+    const read = (attr, storage) => {
+      const key = this.getAttribute(attr);
+      if (!key) return null;
+      try { return window[storage].getItem(key); } catch (err) { return null; }
+    };
+    const value = read('session-storage', 'sessionStorage');
+    return value !== null ? value : read('local-storage', 'localStorage');
+  }
+
+  // The entries of `target-id`, trimmed. An empty entry (",other") stands for
+  // the element itself; an empty or absent attribute has no entries.
+  _ids() {
+    const ids = this.getAttribute('target-id');
+    return ids && ids.trim() ? ids.split(',').map(s => s.trim()) : [];
+  }
+
+  // Whether it names a target; without one it is its own.
+  _hasTarget() {
+    return this._ids().length > 0 || !!(this.getAttribute('target-selector') ||
+      this.getAttribute('target-selector-all'));
+  }
+
+  // Whether the element is one of its own targets: it names none, or its
+  // `target-id` list has an empty entry.
+  _isOwn() {
+    return !this._hasTarget() || this._ids().indexOf('') >= 0;
+  }
+
+  // The element itself when it names no target. Otherwise target-id (a list,
+  // where an empty entry is the element itself), target-selector and
+  // target-selector-all: additive, in that order, against the whole document —
+  // as ClosureResponse resolves them. A malformed selector throws a
+  // DOMException: warn and skip it.
+  _targets() {
+    if (!this._hasTarget()) return [this];
+    const results = [];
+    this._ids().forEach(id => {
+      const el = id ? document.getElementById(id) : this;
+      if (el) results.push(el);
+    });
+    const sel = this.getAttribute('target-selector');
+    if (sel) {
+      try {
+        const el = document.querySelector(sel);
+        if (el) results.push(el);
+      } catch (e) {
+        console.warn('closure-bind: invalid target-selector', sel, e);
+      }
+    }
+    const selAll = this.getAttribute('target-selector-all');
+    if (selAll) {
+      try {
+        document.querySelectorAll(selAll).forEach(el => results.push(el));
+      } catch (e) {
+        console.warn('closure-bind: invalid target-selector-all', selAll, e);
+      }
+    }
+    return results;
+  }
+}
+
+// The observer shared while the document is parsed, and the bindings it runs.
+ClosureBind._parsing = null;
+
+customElements.define('closure-bind', ClosureBind);
+
+
 class ClockDisplay extends HTMLElement {
   static _styleId = 'clock-display-default-style';
   static _style = [
@@ -793,7 +965,7 @@ class ClockDisplay extends HTMLElement {
     this._build();
     // Sync once per instance, here on connect — NOT from _build(). _build()
     // re-runs on every observed-attribute change (small/dot/…); firing a fresh
-    // /api/time fetch from there raced overlapping requests whose out-of-order
+    // sync fetch from there raced overlapping requests whose out-of-order
     // completion could clobber _offset/_tzOffsetMin. The doc contract is
     // "sync runs once on connect" — this honours it.
     var self = this;
@@ -803,7 +975,7 @@ class ClockDisplay extends HTMLElement {
       // _syncTime resolves even on failure (falls back to local), so the clock
       // still starts; it just waits for the round-trip first.
       this._syncTime().then(function() {
-        // Removed while /api/time was in flight? Don't start a ghost interval.
+        // Removed while the sync was in flight? Don't start a ghost interval.
         if (!self.isConnected) return;
         self._startTicking();
       });
@@ -867,7 +1039,10 @@ class ClockDisplay extends HTMLElement {
 
     try {
       const t0 = Date.now();
-      const res = await fetch('/api/time?ts=' + Math.floor(t0 / 1000));
+      // The endpoint is the page's to choose (`url`); /api/time is only the
+      // default. It may already carry a query string.
+      const url = this.getAttribute('url') || '/api/time';
+      const res = await fetch(url + (url.indexOf('?') === -1 ? '?' : '&') + 'ts=' + Math.floor(t0 / 1000));
       if (!res.ok) throw new Error('HTTP ' + res.status); // error page is not a timestamp
       const t1 = Date.now();
       const txt = await res.text();
@@ -1153,6 +1328,11 @@ class BtnGrid extends HTMLElement {
     '  --form-btn-shadow-hover: 0 4px 16px rgba(0,0,0,0.16);',
     '  --form-btn-min-height: 110px;',
     '}',
+    // align="…": the alignment of every slotted button, unless the button
+    // carries its own. A presentational hint: page CSS on the host overrides it.
+    ':host([align="left"])   { --form-btn-align: left; }',
+    ':host([align="center"]) { --form-btn-align: center; }',
+    ':host([align="right"])  { --form-btn-align: right; }',
   ].join('\n');
   connectedCallback() {
     // attachShadow throws on a second connect (DOM re-parenting)
@@ -2625,21 +2805,36 @@ class ClosureBtn extends HTMLElement {
     '  font-size: var(--form-btn-font-size, 14px);',
     '  font-weight: 600;',
     '  text-decoration: none;',
+    // The anchor is always a row holding ONE item, .content (icon + label),
+    // so --form-btn-align is the horizontal axis whatever --form-btn-direction
+    // says. As direct flex items of the anchor, icon and label would have the
+    // horizontal axis as cross axis in `column` and as main axis in `row`, and
+    // no single property aligns both.
     '  display: flex;',
     '  align-items: center;',
-    '  justify-content: center;',
+    '  justify-content: var(--form-btn-align, center);',
     '  width: var(--form-btn-width, 100%);',
     '  height: var(--form-btn-height, auto);',
     '  box-sizing: border-box;',
     '  transition: background 0.15s, box-shadow 0.15s, transform 0.1s;',
-    '  text-align: center;',
-    '  gap: 10px;',
-    '  flex-direction: var(--form-btn-direction, column);',
+    '  text-align: var(--form-btn-align, center);',
     '  background: var(--form-btn-bg, var(--primary, #4f46e5));',
     '  color: var(--form-btn-color, #fff);',
     '  box-shadow: var(--form-btn-shadow, none);',
     '}',
-    'a span { font-size: var(--form-btn-icon-size, 2.4em); line-height: 1; display: var(--form-btn-icon-display, block); }',
+    '.content {',
+    '  display: flex;',
+    '  flex-direction: var(--form-btn-direction, column);',
+    '  align-items: center;',
+    '  gap: 10px;',
+    '}',
+    '.icon { font-size: var(--form-btn-icon-size, 2.4em); line-height: 1; display: var(--form-btn-icon-display, block); }',
+    // align="…" is a presentational hint, like no-icon on <btn-grid>: set on
+    // the host, so page CSS on the same element overrides it, and it beats the
+    // value inherited from a <btn-grid align>.
+    ':host([align="left"])   { --form-btn-align: left; }',
+    ':host([align="center"]) { --form-btn-align: center; }',
+    ':host([align="right"])  { --form-btn-align: right; }',
     'a:hover {',
     '  box-shadow: var(--form-btn-shadow-hover, none);',
     '  transform: translateY(-1px);',
@@ -2786,12 +2981,18 @@ class ClosureBtn extends HTMLElement {
       if (tooltip) a.title = tooltip;
     }
 
+    // Icon and label go in one box (see .content in the style sheet)
+    const content = document.createElement('span');
+    content.className = 'content';
+    a.appendChild(content);
+
     const icon = this.getAttribute('icon');
     if (icon) {
       const iconSpan = document.createElement('span');
+      iconSpan.className = 'icon';
       iconSpan.setAttribute('aria-hidden', 'true');
       iconSpan.textContent = icon;
-      a.appendChild(iconSpan);
+      content.appendChild(iconSpan);
     }
 
     const slot = document.createElement('slot');
@@ -2802,7 +3003,7 @@ class ClosureBtn extends HTMLElement {
         const labelSlot = document.createElement('slot');
         labelSlot.name = 'label';
         labelSlot.innerHTML = this.getAttribute('menu') || '&nbsp;';
-        a.appendChild(labelSlot);
+        content.appendChild(labelSlot);
       }
 
       const backdrop = document.createElement('div');
@@ -2890,7 +3091,7 @@ class ClosureBtn extends HTMLElement {
       this._backdrop = null;
       this._focusedItem = null;
 
-      a.appendChild(slot);
+      content.appendChild(slot);
 
       if (this.hasAttribute('free')) {
         // Free mode: behave like form-btn (direct submit or btn-action)
@@ -2981,9 +3182,11 @@ class ClosureBtn extends HTMLElement {
 
   getBtnData() {
     var section = this.getAttribute('section') || '';
+    // field-names: the spelling of the names, lost when the parser lower-cased them
+    var names = closureFieldNames(this);
     var fields = {};
     for (const attr of this.attributes) {
-      if (attr.name.startsWith('data-')) fields[attr.name.slice(5)] = attr.value;
+      if (attr.name.startsWith('data-')) fields[closureFieldName(names, attr.name.slice(5))] = attr.value;
     }
     var sections = {};
     sections[section] = fields;
@@ -3155,14 +3358,16 @@ class ClosureBtnItem extends HTMLElement {
   getBtnData() {
     var parent = this.closest('closure-btn');
     var section = this.getAttribute('section') || (parent && parent.getAttribute('section')) || '';
+    // field-names: the spelling of the names, lost when the parser lower-cased them
+    var names = closureFieldNames(this);
     var fields = {};
     if (parent) {
       for (const attr of parent.attributes) {
-        if (attr.name.startsWith('data-')) fields[attr.name.slice(5)] = attr.value;
+        if (attr.name.startsWith('data-')) fields[closureFieldName(names, attr.name.slice(5))] = attr.value;
       }
     }
     for (const attr of this.attributes) {
-      if (attr.name.startsWith('data-')) fields[attr.name.slice(5)] = attr.value;
+      if (attr.name.startsWith('data-')) fields[closureFieldName(names, attr.name.slice(5))] = attr.value;
     }
     var sections = {};
     sections[section] = fields;
@@ -6216,7 +6421,20 @@ class ClosureDataGrid extends HTMLElement {
   // ---
   _refreshAutoLayout() {
     if (this.getAttribute('page-size') !== 'auto') return;
+    // A new layout changes how many rows fit, not the row the user is on:
+    // keep it selected, on the page where it falls now. Without this the
+    // render below went back to the first row of the page.
+    const keep = this._selectedIdx;
+    const abs = (keep >= 0 && !this._isDynamic) ? (this._currentPage - 1) * this.pageSize + keep : -1;
     this._setAutoHeight();
+    const ps = this.pageSize;
+    if (abs >= 0 && ps > 0) {
+      this._currentPage = Math.floor(abs / ps) + 1;
+      this._pendingFocusIdx = abs % ps;
+    } else if (keep >= 0) {
+      // A dynamic grid holds one page of the server: same place in it
+      this._pendingFocusIdx = keep;
+    }
     const newTp = this.totalPages;
     if (this._currentPage > newTp) this._currentPage = newTp;
     this._renderPage();

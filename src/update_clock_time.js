@@ -3,23 +3,40 @@
 
 Live wall-clock element synced to the server's configured timezone.
 
-On connect, issues `GET /api/time?ts=<unix>` and uses the response to
-compute a clock offset (factoring in the round-trip latency). After that
-the time ticks every second from the local clock plus that offset.
-Falls back to the local clock if the sync request fails or the global
+On connect, issues `GET /api/time?ts=<unix>` — or the endpoint named by
+the `url` attribute — and uses the response to compute a clock offset
+(factoring in the round-trip latency). After that the time ticks every
+second from the local clock plus that offset. Falls back to the local
+clock if the sync request fails or the global
 `window.closure_clock_skip_sync_time` is truthy.
 
-The displayed time uses the **server's** timezone, not the browser's.
+The displayed time uses the **server's** timezone, not the browser's —
+precisely, the UTC offset the endpoint answers with. An endpoint that
+answers in another zone (a branch office, a remote site) makes the clock
+show that zone's time.
 
 ## Attributes
 
 | Attribute | Description |
 |---|---|
+| `url="x"` | time endpoint to sync with (default `/api/time`); `ts=<unix>` is appended to its query string. Read once, on connect |
 | `small`  | compact layout (smaller font, no margin) |
 | `nodate` | hide the date row |
 | `notime` | hide the time row |
 | `dot`    | replace the "Server Time" label with a tiny `●` indicator; combined with `small`, renders time + dot inline |
 | `no-local` | don't show the local clock while syncing — hold the `--:-- --` placeholder (size preserved) until the server time arrives, then start ticking. Avoids the brief local-then-server "jump" |
+
+## Time endpoint
+
+The endpoint answers `GET <url>?ts=<unix>` with a plain-text timestamp
+that `Date` can parse, ending in its UTC offset:
+
+```
+2026-01-02T15:04:05-05:00
+```
+
+The instant sets the clock and the trailing offset sets the timezone
+shown; with no trailing offset the clock shows UTC.
 
 ## Format
 
@@ -34,6 +51,9 @@ The displayed time uses the **server's** timezone, not the browser's.
 
 <!-- Compact header indicator -->
 <clock-display small dot notime></clock-display>
+
+<!-- Another endpoint: the clock shows the zone that endpoint answers in -->
+<clock-display small url="/branch/time?id=7"></clock-display>
 ```
 
 ## CSS Variables
@@ -51,11 +71,12 @@ Consumed (with fallbacks):
 
 > **Note:** the clock-server sync runs once per element instance (on
 > connect). To force a resync, remove and re-insert the element. There is
-> no public re-sync method.
+> no public re-sync method. `url` is read at that moment — changing it
+> later does not resync.
 
 > **Note:** set `window.closure_clock_skip_sync_time = 1` early (before the
 > element connects) to disable the network call entirely — useful in
-> mockups and in tests where `/api/time` is not served.
+> mockups and in tests where no time endpoint is served.
 
 > **Note:** with `no-local`, the first render is **deferred** until the
 > sync resolves. If the sync **fails**, `_syncTime` still resolves (falling
@@ -137,7 +158,7 @@ class ClockDisplay extends HTMLElement {
     this._build();
     // Sync once per instance, here on connect — NOT from _build(). _build()
     // re-runs on every observed-attribute change (small/dot/…); firing a fresh
-    // /api/time fetch from there raced overlapping requests whose out-of-order
+    // sync fetch from there raced overlapping requests whose out-of-order
     // completion could clobber _offset/_tzOffsetMin. The doc contract is
     // "sync runs once on connect" — this honours it.
     var self = this;
@@ -147,7 +168,7 @@ class ClockDisplay extends HTMLElement {
       // _syncTime resolves even on failure (falls back to local), so the clock
       // still starts; it just waits for the round-trip first.
       this._syncTime().then(function() {
-        // Removed while /api/time was in flight? Don't start a ghost interval.
+        // Removed while the sync was in flight? Don't start a ghost interval.
         if (!self.isConnected) return;
         self._startTicking();
       });
@@ -211,7 +232,10 @@ class ClockDisplay extends HTMLElement {
 
     try {
       const t0 = Date.now();
-      const res = await fetch('/api/time?ts=' + Math.floor(t0 / 1000));
+      // The endpoint is the page's to choose (`url`); /api/time is only the
+      // default. It may already carry a query string.
+      const url = this.getAttribute('url') || '/api/time';
+      const res = await fetch(url + (url.indexOf('?') === -1 ? '?' : '&') + 'ts=' + Math.floor(t0 / 1000));
       if (!res.ok) throw new Error('HTTP ' + res.status); // error page is not a timestamp
       const t1 = Date.now();
       const txt = await res.text();

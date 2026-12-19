@@ -76,6 +76,7 @@ examples) is generated into [`release/closure-ui.md`](release/closure-ui.md).
 | `<btn-grid>` | grid layout for action buttons |
 | `<clock-display>` | live wall-clock synced to the server's timezone |
 | `<credential-pwd>` | password field with paste/typing handling |
+| `<closure-bind>` | a value kept in browser storage written into the page: its own text, other elements, or an attribute |
 | `<data-map>` / `<map-item>` | declarative key/value map |
 | `<target-closure>` | wires a button to a remote endpoint |
 | `<closure-template>` | reusable HTML template fragment |

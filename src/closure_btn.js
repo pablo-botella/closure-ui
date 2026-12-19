@@ -23,6 +23,7 @@ them); button state and form validation stay with the surrounding closure / form
 | `icon="x"`              | icon text rendered above/before the label |
 | `label="x"`             | tooltip text used together with `nolabel` |
 | `width="x"`             | fixed visual button width (`28` means `28px`; CSS lengths pass through) |
+| `align="left\|center\|right"` | horizontal alignment of the icon and label inside the button (default: centred). Sets `--form-btn-align`; on a `<btn-grid>` it applies to all its buttons, and a button's own `align` wins |
 | `nolabel`               | hide the label, show only the icon (tooltip = `label` or `menu`) |
 | `notooltip`             | when `nolabel`, suppress the tooltip |
 | `menu="x"`              | turn the button into a dropdown; `x` is the panel header text |
@@ -39,6 +40,7 @@ them); button state and form validation stay with the surrounding closure / form
 | `target-selector-all="css"` | selector targets for local client actions |
 | `section="x"`           | section key when packaging `data-*` for the closure |
 | `data-*`                | included in `getBtnData()`'s payload section |
+| `field-names="A,b"`     | exact spelling of the `data-*` names listed, which an HTML parser lower-cases (`data-KitchenId` is sent as `kitchenid` without it); read from the button or from the nearest element that contains it — see *Helpers* |
 
 ## Events
 
@@ -116,9 +118,22 @@ Consumed for styling the inner anchor (every value falls back if unset):
 | `--form-btn-icon-display`   | `block`              | icon span display (`btn-grid no-icon` sets `none`) |
 | `--form-btn-width`          | `100%`               | anchor width |
 | `--form-btn-height`         | `auto`               | anchor height |
+| `--form-btn-align`          | `center`             | horizontal alignment of the content (icon and label together): `left`, `center` or `right` (`start` / `end` also work) |
 
 Class variants apply built-in colours and sizes:
 `primary`, `red`, `green`, `gray`, `small`.
+
+> **Note:** `--form-btn-align` (and the `align` attribute, which sets it)
+> shows only when the button is wider than its content — a full-width
+> button in a `<btn-grid>`, or one with a fixed `width`. Icon and label
+> move together as one block, in both values of `--form-btn-direction`;
+> a label that wraps follows the same side, and the vertical position
+> does not change. `align` is a presentational hint: page CSS that sets
+> `--form-btn-align` on the same element overrides it.
+>
+> ```css
+> btn-grid { --form-btn-align: left; }
+> ```
 
 ## Behaviour
 
@@ -157,21 +172,36 @@ class ClosureBtn extends HTMLElement {
     '  font-size: var(--form-btn-font-size, 14px);',
     '  font-weight: 600;',
     '  text-decoration: none;',
+    // The anchor is always a row holding ONE item, .content (icon + label),
+    // so --form-btn-align is the horizontal axis whatever --form-btn-direction
+    // says. As direct flex items of the anchor, icon and label would have the
+    // horizontal axis as cross axis in `column` and as main axis in `row`, and
+    // no single property aligns both.
     '  display: flex;',
     '  align-items: center;',
-    '  justify-content: center;',
+    '  justify-content: var(--form-btn-align, center);',
     '  width: var(--form-btn-width, 100%);',
     '  height: var(--form-btn-height, auto);',
     '  box-sizing: border-box;',
     '  transition: background 0.15s, box-shadow 0.15s, transform 0.1s;',
-    '  text-align: center;',
-    '  gap: 10px;',
-    '  flex-direction: var(--form-btn-direction, column);',
+    '  text-align: var(--form-btn-align, center);',
     '  background: var(--form-btn-bg, var(--primary, #4f46e5));',
     '  color: var(--form-btn-color, #fff);',
     '  box-shadow: var(--form-btn-shadow, none);',
     '}',
-    'a span { font-size: var(--form-btn-icon-size, 2.4em); line-height: 1; display: var(--form-btn-icon-display, block); }',
+    '.content {',
+    '  display: flex;',
+    '  flex-direction: var(--form-btn-direction, column);',
+    '  align-items: center;',
+    '  gap: 10px;',
+    '}',
+    '.icon { font-size: var(--form-btn-icon-size, 2.4em); line-height: 1; display: var(--form-btn-icon-display, block); }',
+    // align="…" is a presentational hint, like no-icon on <btn-grid>: set on
+    // the host, so page CSS on the same element overrides it, and it beats the
+    // value inherited from a <btn-grid align>.
+    ':host([align="left"])   { --form-btn-align: left; }',
+    ':host([align="center"]) { --form-btn-align: center; }',
+    ':host([align="right"])  { --form-btn-align: right; }',
     'a:hover {',
     '  box-shadow: var(--form-btn-shadow-hover, none);',
     '  transform: translateY(-1px);',
@@ -318,12 +348,18 @@ class ClosureBtn extends HTMLElement {
       if (tooltip) a.title = tooltip;
     }
 
+    // Icon and label go in one box (see .content in the style sheet)
+    const content = document.createElement('span');
+    content.className = 'content';
+    a.appendChild(content);
+
     const icon = this.getAttribute('icon');
     if (icon) {
       const iconSpan = document.createElement('span');
+      iconSpan.className = 'icon';
       iconSpan.setAttribute('aria-hidden', 'true');
       iconSpan.textContent = icon;
-      a.appendChild(iconSpan);
+      content.appendChild(iconSpan);
     }
 
     const slot = document.createElement('slot');
@@ -334,7 +370,7 @@ class ClosureBtn extends HTMLElement {
         const labelSlot = document.createElement('slot');
         labelSlot.name = 'label';
         labelSlot.innerHTML = this.getAttribute('menu') || '&nbsp;';
-        a.appendChild(labelSlot);
+        content.appendChild(labelSlot);
       }
 
       const backdrop = document.createElement('div');
@@ -422,7 +458,7 @@ class ClosureBtn extends HTMLElement {
       this._backdrop = null;
       this._focusedItem = null;
 
-      a.appendChild(slot);
+      content.appendChild(slot);
 
       if (this.hasAttribute('free')) {
         // Free mode: behave like form-btn (direct submit or btn-action)
@@ -513,9 +549,11 @@ class ClosureBtn extends HTMLElement {
 
   getBtnData() {
     var section = this.getAttribute('section') || '';
+    // field-names: the spelling of the names, lost when the parser lower-cased them
+    var names = closureFieldNames(this);
     var fields = {};
     for (const attr of this.attributes) {
-      if (attr.name.startsWith('data-')) fields[attr.name.slice(5)] = attr.value;
+      if (attr.name.startsWith('data-')) fields[closureFieldName(names, attr.name.slice(5))] = attr.value;
     }
     var sections = {};
     sections[section] = fields;

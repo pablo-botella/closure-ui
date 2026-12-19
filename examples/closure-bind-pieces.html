@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>closure-ui — closure-bind, a page in pieces</title>
+<script>
+  // What a server would have left in the storage before this page.
+  sessionStorage.setItem('cook', 'Basil');
+
+  // Every distinct text each watched element held, in order. The page looks
+  // between its own tasks (a timer) and at every frame: a text that was there
+  // long enough to be painted is a text that gets written down here.
+  var watched = ['before', 'own', 'after', 'unbound'], seen = {}, looks = 0, frames = 0, looking = true;
+  function look() {
+    looks++;
+    watched.forEach(function(id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      var list = seen[id] = seen[id] || [], text = el.textContent;
+      if (list[list.length - 1] !== text) list.push(text);
+    });
+  }
+  var timer = setInterval(look, 1);
+  (function frame() { if (!looking) return; frames++; look(); requestAnimationFrame(frame); })();
+</script>
+<!-- in the head, so that the bindings connect while the document is parsed -->
+<script src="closure-ui.js"></script>
+</head>
+<body>
+<h1>closure-ui — <code>&lt;closure-bind&gt;</code>, a page in pieces</h1>
+<p>What does a bound element show while its page is still arriving? A page
+  read from <code>file://</code> comes whole, at once, and cannot tell. This
+  one is meant to be sent <strong>in pieces, with a pause before each</strong>
+  — the demo server does it for any page of the examples asked with
+  <code>?pieces</code>, cutting it where the page says
+  <code>&lt;!-- piece --&gt;</code>:</p>
+<pre style="background:#f4f4f4;padding:8px">examples/server.exe          (or: cd examples/server &amp;&amp; go run .)
+http://localhost:8099/closure-bind-pieces.html?pieces=300     (milliseconds before each piece)</pre>
+<p>The cuts fall where they hurt: in the middle of a default text, and
+  between a target and the binding that follows it. Meanwhile a script in the
+  head writes down every text each element holds. The storage has
+  <code>cook = "Basil"</code>; every default is <em>guest</em>.</p>
+
+<!-- ============ 0. what each element showed ============ -->
+<h2>0. What each element showed</h2>
+<pre id="checks" style="background:#f4f4f4;padding:8px">(the page is still arriving)</pre>
+
+<!-- ============ 1. the binding before its target ============ -->
+<h2>1. The binding before its target</h2>
+<p>The target is written the moment the parser adds it, and again when the
+  rest of its default arrives in the next piece: the default is never there
+  to be seen.</p>
+<closure-bind session-storage="cook" target-id="before"></closure-bind>
+<!-- piece -->
+<p>Welcome, <span id="before">gue<!-- piece -->st</span>.</p>
+
+<!-- ============ 2. its own target ============ -->
+<h2>2. Its own target</h2>
+<p>It reads as it is created; the default that the parser adds inside it
+  afterwards, in two pieces, does not stay.</p>
+<p>Welcome, <closure-bind id="own" session-storage="cook">gue<!-- piece -->st</closure-bind>.</p>
+
+<!-- ============ 3. the binding after its target, in a later piece ============ -->
+<h2>3. The binding after its target, in a later piece</h2>
+<p>The one placement that lets the default show: until the binding arrives
+  nobody knows the target is bound. Here that is one pause long.</p>
+<p>Welcome, <span id="after">guest</span>.</p>
+<!-- piece -->
+<closure-bind session-storage="cook" target-id="after"></closure-bind>
+
+<!-- ============ 4. not bound ============ -->
+<h2>4. Not bound</h2>
+<p>For comparison: an element nobody writes into.</p>
+<p>Welcome, <span id="unbound">guest</span>.</p>
+<!-- piece -->
+
+<script>
+  window.addEventListener('load', function() {
+    looking = false;
+    clearInterval(timer);
+    look();
+    var inPieces = location.protocol !== 'file:' && /[?&]pieces(=|&|$)/.test(location.search);
+    var lines = [], failed = 0;
+    function showed(id) { return JSON.stringify(seen[id] || []); }
+    function check(what, id, want) {
+      var ok = showed(id) === JSON.stringify(want);
+      if (!ok) failed++;
+      lines.push((ok ? 'ok    ' : 'FAIL  ') + what);
+      lines.push('      showed ' + showed(id) + (ok ? '' : ', want ' + JSON.stringify(want)));
+    }
+    check('1. binding before its target: never its default', 'before', ['Basil']);
+    check('2. its own target: never its default', 'own', ['Basil']);
+    if (inPieces) {
+      check('3. binding in a later piece than its target: the default first', 'after', ['guest', 'Basil']);
+    } else {
+      lines.push('--    3. binding after its target: only a page in pieces can tell');
+      lines.push('      showed ' + showed('after'));
+    }
+    check('4. not bound: its default, all along', 'unbound', ['guest']);
+    var head = inPieces
+      ? (failed ? failed + ' FAILED' : 'As expected') + ' — the page arrived in pieces: ' + looks + ' looks, ' +
+        frames + ' frames, ' + Math.round(performance.now()) + ' ms.'
+      : 'This run did not arrive in pieces, so it says little. Open it through the demo server, with ?pieces=300.';
+    document.getElementById('checks').textContent = [head, ''].concat(lines).join('\n');
+    document.documentElement.setAttribute('data-checks', failed ? 'failed' : (inPieces ? 'passed' : 'not-in-pieces'));
+  });
+</script>
+</body>
+</html>

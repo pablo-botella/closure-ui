@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>closure-ui — closure-bind</title>
+<script>
+  // What a server would have left in the storage before this page. Seeded here
+  // so the page needs no server: sessionStorage works from file:// too.
+  sessionStorage.setItem('cook', 'Basil');
+  sessionStorage.setItem('sid', 'tomato-soup-42');
+  sessionStorage.removeItem('no-such-key');
+  localStorage.setItem('apron', 'red');
+  localStorage.removeItem('no-such-key');
+
+  // What a target held at the moment the parser went past it: the inline
+  // scripts below call this right after the markup they look at.
+  var seenWhileParsing = {};
+  function seen(id) {
+    var el = document.getElementById(id);
+    seenWhileParsing[id] = el ? el.textContent : null;
+  }
+</script>
+<!-- in the head, so that the bindings connect while the document is parsed -->
+<script src="closure-ui.js"></script>
+<style>
+  /* the one rule of the page: an attribute the CSS reacts to (section 6) */
+  [apron="red"] { color: #dc2626; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>closure-ui — <code>&lt;closure-bind&gt;</code></h1>
+<p>Demo of the one-way binding from browser storage to the page: a key of
+  <code>sessionStorage</code> or <code>localStorage</code> written as the
+  element's own text (it acts as a span), into other elements
+  (<code>target-id</code>, <code>target-selector</code>,
+  <code>target-selector-all</code>) or as an attribute
+  (<code>target-attribute</code>), and <code>watch-event</code> to follow a
+  value that changes.</p>
+<p>The page seeds the storage itself (<code>cook</code>, <code>sid</code> in
+  the session; <code>apron</code> in the local one) and needs no server. It
+  also <strong>checks itself</strong>: section 0 says what it found.</p>
+<p>What a bound element shows while its page is still <em>arriving</em> is
+  for its companion, <a href="closure-bind-pieces.html">closure-bind-pieces.html</a>,
+  which the demo server sends in pieces.</p>
+
+<!-- ============ 0. checks and live state ============ -->
+<h2>0. Checks and live state</h2>
+<pre id="checks" style="background:#f4f4f4;padding:8px">(running)</pre>
+<p>Current storage:</p>
+<pre id="ss-dump" style="background:#f4f4f4;padding:8px">(empty)</pre>
+
+<!-- ============ 1. its own target ============ -->
+<h2>1. No target: it is its own, and acts as a span</h2>
+<p>The value becomes the text of the element. With no such key, what is
+  written inside it stays as the default.</p>
+<p>Welcome, <closure-bind id="own" session-storage="cook">guest</closure-bind>.<script>seen('own')</script></p>
+<p>Welcome, <closure-bind id="own-missing" session-storage="no-such-key">guest</closure-bind>. (no such key)</p>
+
+<!-- ============ 2. another element ============ -->
+<h2>2. Another element: <code>target-id</code></h2>
+<p>With a target the binding renders nothing. It may sit before what it fills
+  or after it: while the document is parsed, a target is written the moment
+  the parser adds it.</p>
+<closure-bind id="bind-before" session-storage="cook" target-id="name-before"></closure-bind>
+<p>Binding before: welcome, <span id="name-before">guest</span>.<script>seen('name-before')</script></p>
+<p>Binding after: welcome, <span id="name-after">guest</span>.</p>
+<closure-bind id="bind-after" session-storage="cook" target-id="name-after"></closure-bind><script>seen('name-after')</script>
+
+<!-- ============ 3. a list of ids, itself included ============ -->
+<h2>3. A list of ids — and itself, with an empty entry</h2>
+<p><code>target-id=",badge-a,badge-b"</code>: the empty entry before the first
+  comma is the element itself.</p>
+<p>Welcome, <closure-bind id="own-list" session-storage="cook" target-id=",badge-a,badge-b">guest</closure-bind>.
+  Signed in as <b id="badge-a">nobody</b> / <b id="badge-b">nobody</b>.</p>
+
+<!-- ============ 4. selectors and controls ============ -->
+<h2>4. Selectors and controls</h2>
+<p><code>target-selector-all</code> reaches every match, and a control takes
+  the value as its <code>value</code> — a stored id into the field of every
+  form. <code>target-selector</code> reaches the first match only.</p>
+<closure-bind session-storage="sid" target-selector-all="input[name=sid]"></closure-bind>
+<closure-bind session-storage="cook" target-selector=".first-only"></closure-bind>
+<form onsubmit="return false">
+  sid: <input name="sid" id="sid-1" size="20"> <input name="sid" id="sid-2" size="20">
+  other: <input name="other" id="other" size="8">
+</form>
+<p><span class="first-only" id="first-1">guest</span> / <span class="first-only" id="first-2">guest</span></p>
+
+<!-- ============ 5. session first, then local ============ -->
+<h2>5. <code>session-storage</code> first, then <code>local-storage</code></h2>
+<p>No session key, so the local one:
+  <closure-bind id="fallback" session-storage="no-such-key" local-storage="apron">none</closure-bind>.
+  Both exist, so the session one:
+  <closure-bind id="session-first" session-storage="cook" local-storage="apron">none</closure-bind>.</p>
+
+<!-- ============ 6. target-attribute ============ -->
+<h2>6. <code>target-attribute</code></h2>
+<p>The value goes into an attribute and the content is left alone. The target
+  has no such attribute until the key exists, so the CSS can react to it.</p>
+<closure-bind local-storage="apron" target-id="apron-box" target-attribute="apron"></closure-bind>
+<closure-bind local-storage="no-such-key" target-id="plain-box" target-attribute="apron"></closure-bind>
+<p id="apron-box">This paragraph has apron="red", and the rule in the head paints it.</p>
+<p id="plain-box">This one has no such attribute: its key does not exist.</p>
+
+<!-- ============ 7. watch-event ============ -->
+<h2>7. <code>watch-event</code></h2>
+<p>Storage does not notify the window that changes it: whoever changes the
+  key raises the event. A <code>&lt;signal-event&gt;</code> does both (its
+  directive runs first, then its event).</p>
+<p>Following: <closure-bind id="watching" session-storage="cook" watch-event="cook-changed">guest</closure-bind>
+  — not following: <closure-bind id="not-watching" session-storage="cook">guest</closure-bind></p>
+<button data-inject='<signal-event type="session-storage-set" data-cook="Sage" name="cook-changed"></signal-event>'>set cook = Sage and raise cook-changed</button>
+<button data-inject='<signal-event type="session-storage-set" data-cook="Thyme"></signal-event>'>set cook = Thyme, no event (nothing changes)</button>
+<button data-inject='<signal-event name="cook-changed"></signal-event>'>raise cook-changed alone</button>
+
+<!-- ============ 8. a fragment that arrives later ============ -->
+<h2>8. A fragment that arrives later</h2>
+<p>Once the document is complete a binding no longer looks for new targets:
+  a fragment brings its own bindings, which bind as they connect.</p>
+<button data-keep data-inject='<p>Late: <closure-bind session-storage="cook">guest</closure-bind> / <span class="late-name">guest</span><closure-bind session-storage="cook" target-selector-all=".late-name"></closure-bind></p>'>insert a fragment with its own bindings</button>
+
+<script>
+  (function() {
+    var dump = document.getElementById('ss-dump');
+    var $ = function(id) { return document.getElementById(id); };
+
+    function refresh() {
+      var lines = [];
+      for (var i = 0; i < sessionStorage.length; i++) {
+        var k = sessionStorage.key(i);
+        lines.push('session  ' + k + ' = ' + JSON.stringify(sessionStorage.getItem(k)));
+      }
+      for (var j = 0; j < localStorage.length; j++) {
+        var lk = localStorage.key(j);
+        lines.push('local    ' + lk + ' = ' + JSON.stringify(localStorage.getItem(lk)));
+      }
+      dump.textContent = lines.length ? lines.join('\n') : '(empty)';
+    }
+
+    // what a button does: the markup lands in the page, as a response would bring it
+    function inject(markup, keep) {
+      var holder = document.createElement('div');
+      holder.innerHTML = markup;
+      document.body.appendChild(holder);
+      if (!keep) setTimeout(function() { holder.remove(); refresh(); }, 2500);
+      refresh();
+      return holder;
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll('button[data-inject]'), function(btn) {
+      var code = document.createElement('code');
+      code.textContent = btn.getAttribute('data-inject');
+      code.style.cssText = 'display:block;margin:2px 0 10px;color:#555;font-size:12px';
+      btn.parentNode.insertBefore(code, btn.nextSibling);
+      btn.addEventListener('click', function() {
+        inject(btn.getAttribute('data-inject'), btn.hasAttribute('data-keep'));
+      });
+    });
+
+    // ---- the checks: what the page holds once it is loaded, then what the buttons do ----
+    function run() {
+      var lines = [], failed = 0;
+      function check(what, got, want) {
+        if (got === want) { lines.push('ok    ' + what); return; }
+        failed++;
+        lines.push('FAIL  ' + what + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want));
+      }
+      var shown = function(id) { return getComputedStyle($(id)).display; };
+
+      // 1
+      check('1. its own target shows the value', $('own').textContent, 'Basil');
+      check('1. and flows inline, as a span', shown('own'), 'inline');
+      check('1. the parser never left the default after the value', seenWhileParsing['own'], 'Basil');
+      check('1. no such key: the default stays', $('own-missing').textContent, 'guest');
+      // 2
+      check('2. binding before its target', $('name-before').textContent, 'Basil');
+      check('2. written the moment the parser added it', seenWhileParsing['name-before'], 'Basil');
+      check('2. binding after its target', $('name-after').textContent, 'Basil');
+      check('2. written as the binding connected', seenWhileParsing['name-after'], 'Basil');
+      check('2. with a target it renders nothing', shown('bind-before') + ' ' + shown('bind-after'), 'none none');
+      check('2. and holds nothing itself', $('bind-before').textContent, '');
+      // 3
+      check('3. the empty entry: itself', $('own-list').textContent, 'Basil');
+      check('3. itself is visible', shown('own-list'), 'inline');
+      check('3. the other ids of the list', $('badge-a').textContent + ' ' + $('badge-b').textContent, 'Basil Basil');
+      // 4
+      check('4. every matching control gets its value', $('sid-1').value + ' ' + $('sid-2').value, 'tomato-soup-42 tomato-soup-42');
+      check('4. and no other control', $('other').value, '');
+      check('4. target-selector: the first match only', $('first-1').textContent + ' ' + $('first-2').textContent, 'Basil guest');
+      // 5
+      check('5. local when there is no session key', $('fallback').textContent, 'red');
+      check('5. session first', $('session-first').textContent, 'Basil');
+      // 6
+      check('6. the attribute appears with the value', $('apron-box').getAttribute('apron'), 'red');
+      check('6. the content is left alone', $('apron-box').textContent.indexOf('This paragraph'), 0);
+      check('6. the CSS reacts', getComputedStyle($('apron-box')).color, 'rgb(220, 38, 38)');
+      check('6. no key, no attribute', $('plain-box').hasAttribute('apron'), false);
+      // 7 — what the buttons do, done here
+      inject('<signal-event type="session-storage-set" data-cook="Sage" name="cook-changed"></signal-event>');
+      check('7. the event makes it read again', $('watching').textContent, 'Sage');
+      check('7. without watch-event it does not follow', $('not-watching').textContent, 'Basil');
+      inject('<signal-event type="session-storage-set" data-cook="Thyme"></signal-event>');
+      check('7. the storage alone changes nothing', $('watching').textContent, 'Sage');
+      inject('<signal-event name="cook-changed"></signal-event>');
+      check('7. until the event comes', $('watching').textContent, 'Thyme');
+      // a control the user edited is left alone while the stored value is the same
+      $('sid-1').value = 'typed by hand';
+      var again = inject('<closure-bind session-storage="sid" target-id="sid-1" watch-event="sid-again"></closure-bind>', true);
+      check('7. a new binding writes', $('sid-1').value, 'tomato-soup-42');
+      $('sid-1').value = 'typed by hand';
+      inject('<signal-event name="sid-again"></signal-event>');
+      check('7. binding again leaves an edited control alone', $('sid-1').value, 'typed by hand');
+      again.remove();
+      sessionStorage.setItem('sid', 'another-soup');
+      inject('<signal-event name="sid-again"></signal-event>');
+      check('7. a binding that left the page no longer listens', $('sid-1').value, 'typed by hand');
+      sessionStorage.setItem('sid', 'tomato-soup-42');
+      $('sid-1').value = 'tomato-soup-42';
+      // back to where the page started
+      inject('<signal-event type="session-storage-set" data-cook="Basil" name="cook-changed"></signal-event>');
+      check('7. back to the start', $('watching').textContent, 'Basil');
+      // 8
+      var late = inject('<p>Late: <closure-bind id="late-own" session-storage="cook">guest</closure-bind> / <span id="late-name">guest</span><closure-bind session-storage="cook" target-id="late-name"></closure-bind></p>', true);
+      check('8. a fragment: its own target', $('late-own').textContent, 'Basil');
+      check('8. a fragment: another element', $('late-name').textContent, 'Basil');
+      late.remove();
+      var orphan = inject('<span id="orphan">guest</span>', true);
+      check('8. a target that arrives alone is not reached', $('orphan').textContent, 'guest');
+      orphan.remove();
+      // an invalid selector warns (see the console) and the rest still binds
+      var threw = false, bad;
+      try {
+        bad = inject('<span id="still">guest</span><closure-bind session-storage="cook" target-id="still" target-selector="p[[" target-selector-all="b[["></closure-bind>', true);
+      } catch (e) { threw = true; }
+      check('9. an invalid selector does not throw', threw, false);
+      check('9. and the rest still binds', $('still') ? $('still').textContent : null, 'Basil');
+      if (bad) bad.remove();
+
+      // 10 — the corners
+      sessionStorage.setItem('empty', '');
+      var corner = inject('<closure-bind id="c-empty" session-storage="empty">guest</closure-bind>' +
+        '<closure-bind id="c-no-source">guest</closure-bind>' +
+        '<closure-bind id="c-empty-target" session-storage="cook" target-id="" target-selector="">guest</closure-bind>' +
+        '<span id="c-a">-</span><i class="c-b">-</i><i class="c-b">-</i><u class="c-c">-</u><u class="c-c">-</u>' +
+        '<closure-bind session-storage="cook" target-id="c-a" target-selector=".c-b" target-selector-all=".c-c"></closure-bind>' +
+        '<span id="c-twice">-</span>' +
+        '<closure-bind session-storage="cook" target-id="c-twice"></closure-bind>' +
+        '<closure-bind session-storage="sid" target-id="c-twice"></closure-bind>', true);
+      check('10. a key that holds the empty string exists: it is written', $('c-empty').textContent, '');
+      check('10. nothing to read: nothing happens', $('c-no-source').textContent, 'guest');
+      check('10. empty target attributes are no target', $('c-empty-target').textContent, 'Basil');
+      check('10. the three kinds of target add up',
+        [$('c-a')].concat(Array.prototype.slice.call(corner.querySelectorAll('.c-b, .c-c')))
+          .map(function(el) { return el.textContent; }).join(' '), 'Basil Basil - Basil Basil');
+      check('10. two bindings on one target: the last one wins', $('c-twice').textContent, 'tomato-soup-42');
+      corner.remove();
+      sessionStorage.removeItem('empty');
+
+      // a browser that blocks storage: reading it throws, and that counts as "no key"
+      var names = ['sessionStorage', 'localStorage'], kept = {}, simulated = false, threwBlocked = false;
+      var blocked = document.createElement('div');
+      try {
+        names.forEach(function(n) {
+          kept[n] = Object.getOwnPropertyDescriptor(window, n) || null;
+          Object.defineProperty(window, n, { configurable: true, get: function() { throw new Error('blocked'); } });
+        });
+        simulated = true;
+        blocked.innerHTML = '<closure-bind id="c-blocked" session-storage="cook" local-storage="apron">guest</closure-bind>';
+        document.body.appendChild(blocked);
+      } catch (e) {
+        threwBlocked = simulated;
+      } finally {
+        names.forEach(function(n) {
+          if (kept[n]) Object.defineProperty(window, n, kept[n]);
+          else if (n in kept) delete window[n];
+        });
+      }
+      if (simulated) {
+        check('10. a blocked storage does not throw', threwBlocked, false);
+        check('10. and counts as no key', $('c-blocked') ? $('c-blocked').textContent : null, 'guest');
+      } else {
+        lines.push('--    10. a blocked storage: this browser does not let the page pretend it');
+      }
+      blocked.remove();
+
+      var total = lines.filter(function(l) { return l.indexOf('--') !== 0; }).length;
+      lines.unshift(failed ? total + ' checks: ' + failed + ' FAILED' : total + ' checks: all passed', '');
+      $('checks').textContent = lines.join('\n');
+      document.documentElement.setAttribute('data-checks', failed ? 'failed' : 'passed');
+      refresh();
+    }
+
+    refresh();
+    // after the document is complete, and after the last bind the bindings make then
+    window.addEventListener('load', run);
+  })();
+</script>
+</body>
+</html>

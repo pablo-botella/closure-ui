@@ -19,6 +19,7 @@ decide which buttons appear — that is the parent's job. (For a cluster *inside
 |---|---|
 | `cols="N"` | number of grid columns (default `3`; non-integers fall back to `3`, values `< 1` clamp to `1`) |
 | `no-icon`  | hide icons inside slotted buttons and switch to compact text-only sizing (sets `--form-btn-icon-display: none`, `--form-btn-min-height: 0`, `--form-btn-padding: 14px 16px`) |
+| `align="left\|center\|right"` | horizontal alignment of the icon and label inside every slotted button (default: centred). Sets `--form-btn-align`; a button's own `align` wins |
 
 
 
@@ -67,6 +68,14 @@ btn-grid {
 > are laid out by the grid but won't pick up the visual defaults — style
 > them yourself.
 
+> **Note:** `<btn-grid>` sets no default for `--form-btn-align`, the
+> horizontal alignment of the content of each button (`left`, `center`
+> or `right`; unset means centred). Set it with the `align` attribute or
+> in CSS:
+> ```css
+> btn-grid { --form-btn-align: left; }
+> ```
+
 > **Note:** `gap` (14px) and the top/bottom margins are not exposed as
 > CSS variables. To change them, override directly on the host:
 > ```css
@@ -93,6 +102,11 @@ class BtnGrid extends HTMLElement {
     '  --form-btn-shadow-hover: 0 4px 16px rgba(0,0,0,0.16);',
     '  --form-btn-min-height: 110px;',
     '}',
+    // align="…": the alignment of every slotted button, unless the button
+    // carries its own. A presentational hint: page CSS on the host overrides it.
+    ':host([align="left"])   { --form-btn-align: left; }',
+    ':host([align="center"]) { --form-btn-align: center; }',
+    ':host([align="right"])  { --form-btn-align: right; }',
   ].join('\n');
   connectedCallback() {
     // attachShadow throws on a second connect (DOM re-parenting)

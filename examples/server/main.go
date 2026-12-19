@@ -7,19 +7,24 @@
 // /api/soup, that answers a <closure-response> fragment for the
 // `signal-event.html` demo of the execute-template event and directive; and
 // another, /api/kitchen/pick, that answers the posted fields as a plain HTML
-// fragment for the <closure-select> demo of `buttons-actions.html`.
+// fragment for the <closure-select> demo of `buttons-actions.html`. And any
+// page of the examples asked with ?pieces is sent in pieces, with a pause
+// before each, for `closure-bind-pieces.html` to see what its targets show while
+// the document is still arriving.
 //
 //	cd examples/server
 //	go run .
 //	# open http://localhost:8099/grid-dynamic.html
 //	# open http://localhost:8099/signal-event.html
 //	# open http://localhost:8099/buttons-actions.html
+//	# open http://localhost:8099/closure-bind-pieces.html?pieces=300
 package main
 
 import (
 	"encoding/json"
 	"flag"
 	"html"
+	"io"
 	"log"
 	"math/rand"
 	"net/http"
@@ -30,6 +35,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const addr = "localhost:8099"
@@ -237,11 +243,60 @@ func main() {
 	mux.HandleFunc("/api/people", peopleHandler)
 	mux.HandleFunc("/api/soup", soupHandler)
 	mux.HandleFunc("/api/kitchen/pick", kitchenPickHandler)
-	mux.Handle("/", staticHandler(root))
+	mux.Handle("/", inPieces(root, staticHandler(root)))
 
 	log.Printf("closure-ui examples on http://%s  (serving %s)", addr, root)
 	log.Printf("dynamic-grid demo: http://%s/grid-dynamic.html", addr)
+	log.Printf("a page in pieces: http://%s/closure-bind-pieces.html?pieces=300", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+// piecesMark is where a page of the examples says it may be cut.
+const piecesMark = "<!-- piece -->"
+
+// inPieces sends a page of the examples in pieces, with a pause before each,
+// when the request asks for it with ?pieces (?pieces=N for N milliseconds; 300
+// when it gives no number). The page is cut where it says <!-- piece -->. It
+// is how `closure-bind-pieces.html` sees what its targets show while the
+// document is still arriving: a file:// page is read whole, at once. Only a
+// page of the examples directory itself — a bare file name — is sent so;
+// every other request goes on to next.
+func inPieces(root string, next http.Handler) http.Handler {
+	root = filepath.Clean(root)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if !q.Has("pieces") || !strings.HasSuffix(name, ".html") || strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		ms := atoi(q.Get("pieces"))
+		if ms <= 0 {
+			ms = 300
+		}
+		pause := time.Duration(clamp(ms, 1, 5000)) * time.Millisecond
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		flusher, _ := w.(http.Flusher)
+		for i, piece := range strings.Split(string(data), piecesMark) {
+			if i > 0 {
+				select {
+				case <-time.After(pause):
+				case <-r.Context().Done(): // the browser left
+					return
+				}
+			}
+			io.WriteString(w, piece)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	})
 }
 
 // staticHandler serves files from exactly one directory (root), and nothing

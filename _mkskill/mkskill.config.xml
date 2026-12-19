@@ -17,6 +17,7 @@ git ls-remote --exit-code --tags origin %TAG% &gt;NUL 2&gt;&amp;1 &amp;&amp; got
 git tag %TAG%
 git push origin main --tags
 call npm login
+call npm publish ./release/npm --access public
 pause
 exit /b 0
 :exists

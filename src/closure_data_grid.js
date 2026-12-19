@@ -486,6 +486,10 @@ effect because sizing is calculated per column, not per cell.
 > **Note:** with `auto-page-size`, the grid measures its body and
 > picks a `pageSize` that fills the viewport without overflow on first
 > render. Manual `<grid-layout page-size="N">` always wins.
+>
+> When the layout changes (the window is resized, or a `fill-reserve` /
+> `fill-stop` element changes its height) the grid counts its rows again
+> and keeps the selected row, on the page where it falls now.
 
 > **Note:** scroll disposition (`scroll="window|continuous"`):
 > - **`window`** — the grid is a height-bounded box with internal scroll;
@@ -1506,7 +1510,20 @@ class ClosureDataGrid extends HTMLElement {
   // ---
   _refreshAutoLayout() {
     if (this.getAttribute('page-size') !== 'auto') return;
+    // A new layout changes how many rows fit, not the row the user is on:
+    // keep it selected, on the page where it falls now. Without this the
+    // render below went back to the first row of the page.
+    const keep = this._selectedIdx;
+    const abs = (keep >= 0 && !this._isDynamic) ? (this._currentPage - 1) * this.pageSize + keep : -1;
     this._setAutoHeight();
+    const ps = this.pageSize;
+    if (abs >= 0 && ps > 0) {
+      this._currentPage = Math.floor(abs / ps) + 1;
+      this._pendingFocusIdx = abs % ps;
+    } else if (keep >= 0) {
+      // A dynamic grid holds one page of the server: same place in it
+      this._pendingFocusIdx = keep;
+    }
     const newTp = this.totalPages;
     if (this._currentPage > newTp) this._currentPage = newTp;
     this._renderPage();

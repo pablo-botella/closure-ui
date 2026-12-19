@@ -89,6 +89,28 @@ fields so they survive. A GET with **no fields at all** (and no
 `opts.target`) skips the form entirely and navigates plainly — no bare
 `?` is appended to the url.
 
+## `field-names` — the exact spelling of `data-*` fields
+
+An HTML parser lower-cases attribute names: `data-KitchenId` reaches the DOM
+as `data-kitchenid`, so the field a `<closure-btn>` builds from it is
+`kitchenid`. When the server needs a name in a given case, list it in
+`field-names` — on the button, or on any element that contains it (a
+`<target-closure>`, a `<btn-grid>`, `<body>`). The nearest list wins:
+
+```html
+<target-closure field-names="KitchenId,TABLE">
+  <closure-btn ct-role="serve" data-KitchenId="7" data-table="12" data-course="soup">Serve</closure-btn>
+</target-closure>
+```
+
+The button sends `KitchenId=7`, `TABLE=12` and `course=soup`: a `data-*` name
+that matches an entry of the list, case ignored, goes with the spelling of
+the list; a name that is not listed goes as the DOM holds it.
+
+`<closure-btn>` and `<closure-btn-item>` read it (`closureFieldNames(el)`)
+whenever they build their fields, so it holds for both ways of sending:
+through a `<closure-template>` and through `free` / `url`.
+
 ## `closureBindRow(root, row, opts?)`
 
 Writes the fields of `row` onto the descendants of `root` that carry binding
@@ -274,6 +296,141 @@ injected by buttons, with the live storage and event log.
 
 ---
 
+# `<closure-bind>`
+
+Declarative one-way binding from browser storage to the page. It reads a
+key from sessionStorage or localStorage and writes the value as content, or
+as an attribute.
+
+- **With no `target-*` attribute it is its own target**: it acts as a
+  `<span>` — inline, visible — and the value becomes its text.
+- **With a target it renders nothing** (`display: none`) and writes into the
+  elements it points at. They stay plain HTML; the binding sits beside
+  them, not around them.
+- **It can be both**: an empty entry in `target-id` (`",other"`) stands for
+  the element itself, next to the others.
+
+Use it to print something the page keeps in storage (a name, a label), to
+fill a hidden field of every form with a stored id, or to set an attribute
+that the CSS reacts to.
+
+## Attributes
+
+| Attribute | Description |
+|---|---|
+| `session-storage="key"` | the sessionStorage key to read |
+| `local-storage="key"`   | the localStorage key to read. With both attributes, `session-storage` is looked up first and `local-storage` only when that key does not exist |
+| `target-id="a,b"`           | write into the elements with those ids (one, or several separated by commas). An empty entry is the element itself: `target-id=",b"` writes into itself and into `#b` |
+| `target-selector="css"`     | write into the **first** element matching the selector |
+| `target-selector-all="css"` | write into **every** element matching the selector |
+| `target-attribute="name"`   | write the value into this attribute of each target. Absent or empty: write the target's content |
+| `watch-event="name"`        | bind again every time an event with this name reaches `document` |
+
+The three `target-*` attributes resolve against the whole document and are
+additive, concatenated in that order — as in a `<response-item>`, except
+that `target-id` takes a list here. With none of them the element itself is
+the target; it is visible whenever it is one of its own targets.
+
+## Example
+
+```html
+<p>Welcome, <closure-bind session-storage="cook">guest</closure-bind>.</p>
+```
+
+With `sessionStorage.cook = "Basil"` the paragraph reads *Welcome, Basil.*;
+without that key it stays *Welcome, guest.*
+
+The same value into elements of the page:
+
+```html
+<closure-bind session-storage="cook" target-id="cook-name,cook-badge"></closure-bind>
+<p>Welcome, <span id="cook-name">guest</span>.</p>
+<footer>Signed in as <b id="cook-badge">nobody</b></footer>
+```
+
+Itself and another element — the empty entry before the comma is the
+element itself:
+
+```html
+<p>Welcome, <closure-bind session-storage="cook" target-id=",cook-badge">guest</closure-bind>.</p>
+<footer>Signed in as <b id="cook-badge">nobody</b></footer>
+```
+
+A stored id into the hidden field of every form of the page:
+
+```html
+<closure-bind session-storage="sid" target-selector-all="input[name=sid]"></closure-bind>
+```
+
+An attribute for the CSS to react to — the target has no `apron` attribute
+until the key exists:
+
+```html
+<closure-bind local-storage="apron" target-selector="body" target-attribute="apron"></closure-bind>
+```
+
+```css
+body[apron]       { border-top: 4px solid; }
+body[apron="red"] { --primary: #dc2626; }
+```
+
+Following a value that changes — the page carries the binding, and whoever
+changes the key raises the event. A `<signal-event>` does both in one tag
+(its directive runs first, then its event):
+
+```html
+<closure-bind session-storage="cook" watch-event="cook-changed">guest</closure-bind>
+
+<!-- later, in any response -->
+<signal-event type="session-storage-set" data-cook="Basil" name="cook-changed"></signal-event>
+```
+
+See `examples/closure-bind.html`: every case above, checked by the page
+itself. Its companion `examples/closure-bind-pieces.html`, which the demo
+server sends in pieces, tells what each placement of the binding shows
+while the page is still arriving.
+
+## Behaviour
+
+> **Note:** as its own target the element has no shadow root and no styles
+> of its own: it flows inline like a `<span>` and takes whatever CSS the
+> page gives it. Its value is written as **text** (`textContent`).
+
+> **Note:** into other elements, content is written with the same rule as
+> the bound fields of `<closure-row-viewer>`: controls (`<input>`,
+> `<textarea>`, `<select>`) and components that expose `.value` receive it
+> as their value; every other element receives it as text. The value is
+> never parsed as HTML.
+
+> **Note:** when the key does not exist the target is left as it is, so its
+> own markup works as the default — for the element itself, whatever is
+> written inside it. A browser that blocks storage (private window,
+> disabled site data) counts as "no key".
+
+> **Note — when it binds.** When it connects, and from then on only with
+> `watch-event`. While the document is still being parsed it also binds
+> again on every change of the document, so a target is written the moment
+> the parser adds it — whether the binding sits before or after it — instead
+> of showing its default until the end. Once the document is complete that
+> stops: a target that arrives later (a fetched fragment) is reached by a
+> binding that arrives with it, or through `watch-event`.
+
+> **Note:** a write is skipped when the target already holds what the
+> binding last wrote, so binding again costs nothing and leaves alone a
+> control the user has edited since. Several bindings on the same target
+> are applied in document order: the last one wins.
+
+> **Note — why an event.** Browser storage does not notify the window that
+> changes it, so a binding cannot follow a key by itself: `watch-event` names
+> the event that says "read again". The listener sits on `document` — the
+> default target of `<signal-event>`, and where any bubbling event ends up —
+> and is removed when the element leaves the document.
+
+> **Note:** targets are resolved each time it binds. No match is a silent
+> no-op; an invalid selector logs `console.warn` and is skipped.
+
+---
+
 # `<closure-history>`
 
 Remembers, for each entry of the browser history, where every piece of the
@@ -437,6 +594,7 @@ decide which buttons appear — that is the parent's job. (For a cluster *inside
 |---|---|
 | `cols="N"` | number of grid columns (default `3`; non-integers fall back to `3`, values `< 1` clamp to `1`) |
 | `no-icon`  | hide icons inside slotted buttons and switch to compact text-only sizing (sets `--form-btn-icon-display: none`, `--form-btn-min-height: 0`, `--form-btn-padding: 14px 16px`) |
+| `align="left\|center\|right"` | horizontal alignment of the icon and label inside every slotted button (default: centred). Sets `--form-btn-align`; a button's own `align` wins |
 
 
 
@@ -485,6 +643,14 @@ btn-grid {
 > are laid out by the grid but won't pick up the visual defaults — style
 > them yourself.
 
+> **Note:** `<btn-grid>` sets no default for `--form-btn-align`, the
+> horizontal alignment of the content of each button (`left`, `center`
+> or `right`; unset means centred). Set it with the `align` attribute or
+> in CSS:
+> ```css
+> btn-grid { --form-btn-align: left; }
+> ```
+
 > **Note:** `gap` (14px) and the top/bottom margins are not exposed as
 > CSS variables. To change them, override directly on the host:
 > ```css
@@ -497,23 +663,40 @@ btn-grid {
 
 Live wall-clock element synced to the server's configured timezone.
 
-On connect, issues `GET /api/time?ts=<unix>` and uses the response to
-compute a clock offset (factoring in the round-trip latency). After that
-the time ticks every second from the local clock plus that offset.
-Falls back to the local clock if the sync request fails or the global
+On connect, issues `GET /api/time?ts=<unix>` — or the endpoint named by
+the `url` attribute — and uses the response to compute a clock offset
+(factoring in the round-trip latency). After that the time ticks every
+second from the local clock plus that offset. Falls back to the local
+clock if the sync request fails or the global
 `window.closure_clock_skip_sync_time` is truthy.
 
-The displayed time uses the **server's** timezone, not the browser's.
+The displayed time uses the **server's** timezone, not the browser's —
+precisely, the UTC offset the endpoint answers with. An endpoint that
+answers in another zone (a branch office, a remote site) makes the clock
+show that zone's time.
 
 ## Attributes
 
 | Attribute | Description |
 |---|---|
+| `url="x"` | time endpoint to sync with (default `/api/time`); `ts=<unix>` is appended to its query string. Read once, on connect |
 | `small`  | compact layout (smaller font, no margin) |
 | `nodate` | hide the date row |
 | `notime` | hide the time row |
 | `dot`    | replace the "Server Time" label with a tiny `●` indicator; combined with `small`, renders time + dot inline |
 | `no-local` | don't show the local clock while syncing — hold the `--:-- --` placeholder (size preserved) until the server time arrives, then start ticking. Avoids the brief local-then-server "jump" |
+
+## Time endpoint
+
+The endpoint answers `GET <url>?ts=<unix>` with a plain-text timestamp
+that `Date` can parse, ending in its UTC offset:
+
+```
+2026-01-02T15:04:05-05:00
+```
+
+The instant sets the clock and the trailing offset sets the timezone
+shown; with no trailing offset the clock shows UTC.
 
 ## Format
 
@@ -528,6 +711,9 @@ The displayed time uses the **server's** timezone, not the browser's.
 
 <!-- Compact header indicator -->
 <clock-display small dot notime></clock-display>
+
+<!-- Another endpoint: the clock shows the zone that endpoint answers in -->
+<clock-display small url="/branch/time?id=7"></clock-display>
 ```
 
 ## CSS Variables
@@ -545,11 +731,12 @@ Consumed (with fallbacks):
 
 > **Note:** the clock-server sync runs once per element instance (on
 > connect). To force a resync, remove and re-insert the element. There is
-> no public re-sync method.
+> no public re-sync method. `url` is read at that moment — changing it
+> later does not resync.
 
 > **Note:** set `window.closure_clock_skip_sync_time = 1` early (before the
 > element connects) to disable the network call entirely — useful in
-> mockups and in tests where `/api/time` is not served.
+> mockups and in tests where no time endpoint is served.
 
 > **Note:** with `no-local`, the first render is **deferred** until the
 > sync resolves. If the sync **fails**, `_syncTime` still resolves (falling
@@ -1427,6 +1614,7 @@ them); button state and form validation stay with the surrounding closure / form
 | `icon="x"`              | icon text rendered above/before the label |
 | `label="x"`             | tooltip text used together with `nolabel` |
 | `width="x"`             | fixed visual button width (`28` means `28px`; CSS lengths pass through) |
+| `align="left\|center\|right"` | horizontal alignment of the icon and label inside the button (default: centred). Sets `--form-btn-align`; on a `<btn-grid>` it applies to all its buttons, and a button's own `align` wins |
 | `nolabel`               | hide the label, show only the icon (tooltip = `label` or `menu`) |
 | `notooltip`             | when `nolabel`, suppress the tooltip |
 | `menu="x"`              | turn the button into a dropdown; `x` is the panel header text |
@@ -1443,6 +1631,7 @@ them); button state and form validation stay with the surrounding closure / form
 | `target-selector-all="css"` | selector targets for local client actions |
 | `section="x"`           | section key when packaging `data-*` for the closure |
 | `data-*`                | included in `getBtnData()`'s payload section |
+| `field-names="A,b"`     | exact spelling of the `data-*` names listed, which an HTML parser lower-cases (`data-KitchenId` is sent as `kitchenid` without it); read from the button or from the nearest element that contains it — see *Helpers* |
 
 ## Events
 
@@ -1520,9 +1709,22 @@ Consumed for styling the inner anchor (every value falls back if unset):
 | `--form-btn-icon-display`   | `block`              | icon span display (`btn-grid no-icon` sets `none`) |
 | `--form-btn-width`          | `100%`               | anchor width |
 | `--form-btn-height`         | `auto`               | anchor height |
+| `--form-btn-align`          | `center`             | horizontal alignment of the content (icon and label together): `left`, `center` or `right` (`start` / `end` also work) |
 
 Class variants apply built-in colours and sizes:
 `primary`, `red`, `green`, `gray`, `small`.
+
+> **Note:** `--form-btn-align` (and the `align` attribute, which sets it)
+> shows only when the button is wider than its content — a full-width
+> button in a `<btn-grid>`, or one with a fixed `width`. Icon and label
+> move together as one block, in both values of `--form-btn-direction`;
+> a label that wraps follows the same side, and the vertical position
+> does not change. `align` is a presentational hint: page CSS that sets
+> `--form-btn-align` on the same element overrides it.
+>
+> ```css
+> btn-grid { --form-btn-align: left; }
+> ```
 
 ## Behaviour
 
@@ -1560,6 +1762,7 @@ override.
 | `target-id="x"` | element to receive the dispatched event (defaults to parent's `target-id` then to the parent button) |
 | `section="x"`   | section key when packaging `data-*` (defaults to parent's `section`) |
 | `data-*`        | merged on top of parent's `data-*` (item wins on conflicts) |
+| `field-names="A,b"` | exact spelling of the `data-*` names listed, which an HTML parser lower-cases; read from the item, its menu button or the nearest element that contains them — see *Helpers* |
 
 ## Methods
 
@@ -3115,6 +3318,10 @@ effect because sizing is calculated per column, not per cell.
 > **Note:** with `auto-page-size`, the grid measures its body and
 > picks a `pageSize` that fills the viewport without overflow on first
 > render. Manual `<grid-layout page-size="N">` always wins.
+>
+> When the layout changes (the window is resized, or a `fill-reserve` /
+> `fill-stop` element changes its height) the grid counts its rows again
+> and keeps the selected row, on the page where it falls now.
 
 > **Note:** scroll disposition (`scroll="window|continuous"`):
 > - **`window`** — the grid is a height-bounded box with internal scroll;

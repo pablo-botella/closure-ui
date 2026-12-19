@@ -19,6 +19,7 @@ override.
 | `target-id="x"` | element to receive the dispatched event (defaults to parent's `target-id` then to the parent button) |
 | `section="x"`   | section key when packaging `data-*` (defaults to parent's `section`) |
 | `data-*`        | merged on top of parent's `data-*` (item wins on conflicts) |
+| `field-names="A,b"` | exact spelling of the `data-*` names listed, which an HTML parser lower-cases; read from the item, its menu button or the nearest element that contains them — see *Helpers* |
 
 ## Methods
 
@@ -195,14 +196,16 @@ class ClosureBtnItem extends HTMLElement {
   getBtnData() {
     var parent = this.closest('closure-btn');
     var section = this.getAttribute('section') || (parent && parent.getAttribute('section')) || '';
+    // field-names: the spelling of the names, lost when the parser lower-cased them
+    var names = closureFieldNames(this);
     var fields = {};
     if (parent) {
       for (const attr of parent.attributes) {
-        if (attr.name.startsWith('data-')) fields[attr.name.slice(5)] = attr.value;
+        if (attr.name.startsWith('data-')) fields[closureFieldName(names, attr.name.slice(5))] = attr.value;
       }
     }
     for (const attr of this.attributes) {
-      if (attr.name.startsWith('data-')) fields[attr.name.slice(5)] = attr.value;
+      if (attr.name.startsWith('data-')) fields[closureFieldName(names, attr.name.slice(5))] = attr.value;
     }
     var sections = {};
     sections[section] = fields;

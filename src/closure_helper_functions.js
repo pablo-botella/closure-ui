@@ -90,6 +90,28 @@ fields so they survive. A GET with **no fields at all** (and no
 `opts.target`) skips the form entirely and navigates plainly — no bare
 `?` is appended to the url.
 
+## `field-names` — the exact spelling of `data-*` fields
+
+An HTML parser lower-cases attribute names: `data-KitchenId` reaches the DOM
+as `data-kitchenid`, so the field a `<closure-btn>` builds from it is
+`kitchenid`. When the server needs a name in a given case, list it in
+`field-names` — on the button, or on any element that contains it (a
+`<target-closure>`, a `<btn-grid>`, `<body>`). The nearest list wins:
+
+```html
+<target-closure field-names="KitchenId,TABLE">
+  <closure-btn ct-role="serve" data-KitchenId="7" data-table="12" data-course="soup">Serve</closure-btn>
+</target-closure>
+```
+
+The button sends `KitchenId=7`, `TABLE=12` and `course=soup`: a `data-*` name
+that matches an entry of the list, case ignored, goes with the spelling of
+the list; a name that is not listed goes as the DOM holds it.
+
+`<closure-btn>` and `<closure-btn-item>` read it (`closureFieldNames(el)`)
+whenever they build their fields, so it holds for both ways of sending:
+through a `<closure-template>` and through `free` / `url`.
+
 ## `closureBindRow(root, row, opts?)`
 
 Writes the fields of `row` onto the descendants of `root` that carry binding
@@ -419,6 +441,30 @@ function closureExpandMacros(value, enabled, isUrl) {
     if (v === null) throw new ClosureMacroError('macro ' + whole + ': no such key in ' + src);
     return (isUrl && !raw) ? encodeURIComponent(v) : v;
   });
+}
+
+// closureFieldNames(el): the list of `field-names="A,b"` that applies to `el` —
+// its own, or that of the nearest element that contains it — as a map from
+// each name in lower case to the name as listed. An HTML parser lower-cases
+// attribute names, so the case of a field written `data-KitchenId` is lost
+// before any component reads it; the list gives it back. Empty with no list.
+function closureFieldNames(el) {
+  var names = Object.create(null); // no inherited keys: a field may be called "constructor"
+  var holder = (el && el.closest) ? el.closest('[field-names]') : null;
+  if (!holder) return names;
+  (holder.getAttribute('field-names') || '').split(',').forEach(function(listed) {
+    listed = listed.trim();
+    var key = listed.toLowerCase();
+    if (listed && !(key in names)) names[key] = listed;
+  });
+  return names;
+}
+
+// closureFieldName(names, name): `name` as it must be sent — its spelling in
+// `names` (from closureFieldNames) when listed, case ignored; itself otherwise.
+function closureFieldName(names, name) {
+  var listed = names[String(name).toLowerCase()];
+  return listed === undefined ? name : listed;
 }
 
 function applyWidthRange(el) {

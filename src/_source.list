@@ -1,6 +1,7 @@
 /* <%% include:closure_helper_functions.js%%> */
 /* <%% include:closure_history.js%%> */
 /* <%% include:signal_event.js%%> */
+/* <%% include:closure_bind.js%%> */
 /* <%% include:update_clock_time.js%%> */
 /* <%% include:credential_password.js%%> */
 /* <%% include:btn_grid.js%%> */
