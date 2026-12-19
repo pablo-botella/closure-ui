@@ -1370,7 +1370,9 @@ what happens next.
 `window.opener`.
 
 ### Lightbox
-`close-lightbox` (closes nearest `[open]` lightbox or the targeted one),
+`close-lightbox` (closes the open lightbox, or the targeted one — the target
+may be the lightbox or anything inside it; it closes through the component,
+so `lb-close` fires with `action: "server"`),
 `open-lightbox` (calls `.open()` on each target).
 
 ### Storage

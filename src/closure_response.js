@@ -148,7 +148,9 @@ what happens next.
 `window.opener`.
 
 ### Lightbox
-`close-lightbox` (closes nearest `[open]` lightbox or the targeted one),
+`close-lightbox` (closes the open lightbox, or the targeted one — the target
+may be the lightbox or anything inside it; it closes through the component,
+so `lb-close` fires with `action: "server"`),
 `open-lightbox` (calls `.open()` on each target).
 
 ### Storage
@@ -433,7 +435,10 @@ var ClosureResponse = {
     // --- Lightbox ---
     case 'close-lightbox':
       var lb = targets.length ? targets[0] : document.querySelector('light-box dialog[open], closure-lightbox dialog[open]');
-      if (lb && lb.closest && lb.closest('light-box')) lb.closest('light-box').close('server');
+      // Close through the lightbox element, not its inner <dialog>: only the
+      // component fires lb-close, which is what removes a one-shot lightbox.
+      var lbHost = lb && lb.closest ? lb.closest('light-box, closure-lightbox') : null;
+      if (lbHost && lbHost.close) lbHost.close('server');
       else if (lb && lb.close) lb.close('server');
       break;
     case 'open-lightbox':
