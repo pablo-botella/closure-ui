@@ -3,6 +3,7 @@
   - [Shared design tokens](#shared-design-tokens)
   - [`closureFreeSubmit(el, url, defaultMethod, opts?)`](#closurefreesubmitel-url-defaultmethod-opts)
   - [`field-names` — the exact spelling of `data-*` fields](#field-names-the-exact-spelling-of-data-fields)
+  - [`closure-ui-flush="forced"` — do not wait for a frame](#closure-ui-flushforced-do-not-wait-for-a-frame)
   - [`closureBindRow(root, row, opts?)`](#closurebindrowroot-row-opts)
 - [`<signal-event>`](#signal-event)
   - [Attributes](#attributes)
@@ -368,6 +369,42 @@ the list; a name that is not listed goes as the DOM holds it.
 `<closure-btn>` and `<closure-btn-item>` read it (`closureFieldNames(el)`)
 whenever they build their fields, so it holds for both ways of sending:
 through a `<closure-template>` and through `free` / `url`.
+
+## `closure-ui-flush="forced"` — do not wait for a frame
+
+Some components put part of their work off to the next frame of the
+browser (`requestAnimationFrame`): `<closure-row-viewer>` writes the row it
+shows, and several components start when they are added to a page that is
+already loaded. A browser gives no frames to a view that is not seen — a
+tab in the background, a web view of an application that is hidden — so
+there that work waits until the view shows up again.
+
+`closure-ui-flush="forced"` takes the wait away. Write it on the component, or on any
+element that contains it (a `<target-closure>`, `<body>`): the nearest
+`closure-ui-flush` attribute is the one that counts, so an element inside can carry
+another value and go on waiting for its frame.
+
+```html
+<body closure-ui-flush="forced">
+  <closure-data-grid id="orders"> … </closure-data-grid>
+  <closure-row-viewer target="orders"> … </closure-row-viewer>
+</body>
+```
+
+| Component | With `closure-ui-flush="forced"` |
+|---|---|
+| `<closure-row-viewer>` | writes the row the moment the grid gives it |
+| `<closure-lightbox>`, `<closure-tab-bar>`, `<closure-summary>`, `<closure-dashboard>`, `<closure-form-row>`, `<closure-data-source>`, `<closure-checkbox-group>`, `<closure-checkbox-tree>` | added to a page already loaded, start as soon as the script that added them ends, instead of in the next frame |
+
+Without the attribute nothing changes. What measures the page is not
+touched by it, since a measure needs the page laid out: the layout of
+`<closure-data-grid>`, `<status-buttons>` and `<status-part>` still go by
+frames. A component written in a page that is still loading starts when
+the page ends loading, with or without the attribute.
+
+`closureFlushForced(el)` tells whether it holds for an element, and
+`closureDefer(el, fn)` runs `fn` in the next frame, or right after the
+running script when it does.
 
 ## `closureBindRow(root, row, opts?)`
 
@@ -2200,6 +2237,7 @@ control title and open/close declaratively.
 | Attribute | Description |
 |---|---|
 | `title="x"` | initial dialog title |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 
 ## Methods
 
@@ -2466,6 +2504,7 @@ plain declarative tags — the shell wires them; only
 | `label="x"`      | app title in the header |
 | `logo-src="x"`   | logo image rendered before the label (or alone, with no `label`); height via `--dash-logo-height` |
 | `logo-href="x"`  | make the title (logo + label) a link |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `title-align="center"` | center the title/logo in the bar (absolute centering — unaffected by the hamburger or the `<dash-header>` tools). Default: left, after the hamburger |
 | `collapsed`      | boolean, reflected — side nav hidden. Toggled by the hamburger; the single source of truth |
 | `closure="name"` | optional: name of the `<target-closure>` that receives default-region loads (default: first one found in the region) |
@@ -3684,6 +3723,7 @@ row is selected it hides every bound child.
 |---|---|
 | `target="id"` | id of the `<closure-data-grid>` to bind to |
 | `keep-space` | hide all descendant `bind-show` / `bind-hide` toggles with `visibility` instead of `display` |
+| `closure-ui-flush="forced"` | write the row the moment the grid gives it, without waiting for a frame — needed in a view that may be hidden. Also read from any element that contains the viewer; see *Helpers* |
 
 ## Per-child binding attributes
 
@@ -3908,6 +3948,7 @@ Two visual modes:
 | Attribute | Description |
 |---|---|
 | `name="x"`              | tree name (used in paths and as the form field name) |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `branch-name="omit"`    | leave the tree name out of the paths (`/<item>/…` instead of `/<name>/<item>/…`); default `include`. Also inherited from the enclosing `<closure-checkbox-group>` |
 | `expanded`              | render the full tree inline instead of the collapsed pill |
 | `readonly`              | disable every checkbox in shadow DOM |
@@ -4065,6 +4106,7 @@ selection state between them.
 | Attribute | Description |
 |---|---|
 | `name="x"`           | form field name |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `output="flat"`      | flat array (default) — every tree's leaves concatenated |
 | `output="sections"`  | object `{ treeName: [[path, v, vt], …] }` |
 | `branch-name="omit"` | child trees leave their own name out of the paths (`/<item>/…`); default `include` (`/<treeName>/<item>/…`) |
@@ -4201,6 +4243,7 @@ tab) an optional enable/disable toggle, nothing more.
 | Attribute | Description |
 |---|---|
 | `active="name"` | initially active tab (default: first tab) |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 
 ## Children
 
@@ -4347,6 +4390,7 @@ The source must:
 | Attribute | Description |
 |---|---|
 | `source="id"` | id of the source element |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 
 ## Methods
 
@@ -4391,6 +4435,7 @@ Light-DOM only — styles are injected once into `<head>`.
 | Attribute | Description |
 |---|---|
 | `cols="*,4em,6em"` | grid template — `*` becomes `1fr`, integers become `Nfr`, anything else passes verbatim |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `labels="top"`     | labels above fields (default) |
 | `labels="side"` / `labels="left"` | labels to the left, inline with the field |
 | `labels="right"`   | labels to the right |
@@ -4562,7 +4607,9 @@ server and populate the selects yourself.
 
 ## Attributes
 
-None. Configuration lives in the children.
+None of its own: configuration lives in the children. `closure-ui-flush="forced"`, on it
+or on an element that contains it, makes one added to a page already loaded
+start as soon as the script that added it ends — see *Helpers*.
 
 ## Children
 

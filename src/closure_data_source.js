@@ -19,7 +19,9 @@ server and populate the selects yourself.
 
 ## Attributes
 
-None. Configuration lives in the children.
+None of its own: configuration lives in the children. `closure-ui-flush="forced"`, on it
+or on an element that contains it, makes one added to a page already loaded
+start as soon as the script that added it ends — see *Helpers*.
 
 ## Children
 
@@ -93,7 +95,7 @@ class ClosureDataSource extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 

@@ -13,6 +13,7 @@ control title and open/close declaratively.
 | Attribute | Description |
 |---|---|
 | `title="x"` | initial dialog title |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 
 ## Methods
 
@@ -181,7 +182,7 @@ class ClosureLightbox extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 
@@ -202,7 +203,7 @@ class ClosureLightbox extends HTMLElement {
     this._domReady = true;
     // Subscribe after everything is in the DOM
     var self = this;
-    requestAnimationFrame(function() { self._subscribeToClosure(); });
+    closureDefer(self, function() { self._subscribeToClosure(); });
   }
 
   _subscribeToClosure() {

@@ -60,6 +60,7 @@ plain declarative tags — the shell wires them; only
 | `label="x"`      | app title in the header |
 | `logo-src="x"`   | logo image rendered before the label (or alone, with no `label`); height via `--dash-logo-height` |
 | `logo-href="x"`  | make the title (logo + label) a link |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `title-align="center"` | center the title/logo in the bar (absolute centering — unaffected by the hamburger or the `<dash-header>` tools). Default: left, after the hamburger |
 | `collapsed`      | boolean, reflected — side nav hidden. Toggled by the hamburger; the single source of truth |
 | `closure="name"` | optional: name of the `<target-closure>` that receives default-region loads (default: first one found in the region) |
@@ -349,7 +350,7 @@ class ClosureDashboard extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 

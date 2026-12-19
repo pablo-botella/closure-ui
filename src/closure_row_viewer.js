@@ -13,6 +13,7 @@ row is selected it hides every bound child.
 |---|---|
 | `target="id"` | id of the `<closure-data-grid>` to bind to |
 | `keep-space` | hide all descendant `bind-show` / `bind-hide` toggles with `visibility` instead of `display` |
+| `closure-ui-flush="forced"` | write the row the moment the grid gives it, without waiting for a frame — needed in a view that may be hidden. Also read from any element that contains the viewer; see *Helpers* |
 
 ## Per-child binding attributes
 
@@ -331,6 +332,9 @@ class ClosureRowViewer extends HTMLElement {
 
   // ---
   _scheduleUpdate() {
+    // closure-ui-flush="forced": written now. A view that is not seen gets no frame,
+    // and the row would wait there until the view shows up again
+    if (closureFlushForced(this)) { this._update(); return; }
     if (this._pendingUpdate) return;
     this._pendingUpdate = true;
     requestAnimationFrame(() => {

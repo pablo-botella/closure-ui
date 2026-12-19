@@ -336,6 +336,21 @@ function closureFieldName(names, name) {
   return listed === undefined ? name : listed;
 }
 
+// ---- closure-ui-flush="forced": work that does not wait for a frame. A view that is
+// not seen gets no frames, so what waits for one stays undone there.
+// The nearest `closure-ui-flush` attribute, on the element or above it, is the one read.
+function closureFlushForced(el) {
+  var holder = el && el.closest ? el.closest('[closure-ui-flush]') : null;
+  return !!holder && holder.getAttribute('closure-ui-flush') === 'forced';
+}
+
+// Runs fn in the next frame; with closure-ui-flush="forced", right after the running
+// script — by then whatever was added with the element is in the page.
+function closureDefer(el, fn) {
+  if (closureFlushForced(el)) queueMicrotask(fn);
+  else requestAnimationFrame(fn);
+}
+
 function applyWidthRange(el) {
   var wr = el.getAttribute('wr');
   if (!wr) return;
@@ -3605,7 +3620,7 @@ class ClosureLightbox extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 
@@ -3626,7 +3641,7 @@ class ClosureLightbox extends HTMLElement {
     this._domReady = true;
     // Subscribe after everything is in the DOM
     var self = this;
-    requestAnimationFrame(function() { self._subscribeToClosure(); });
+    closureDefer(self, function() { self._subscribeToClosure(); });
   }
 
   _subscribeToClosure() {
@@ -4060,7 +4075,7 @@ class ClosureDashboard extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 
@@ -7816,6 +7831,9 @@ class ClosureRowViewer extends HTMLElement {
 
   // ---
   _scheduleUpdate() {
+    // closure-ui-flush="forced": written now. A view that is not seen gets no frame,
+    // and the row would wait there until the view shows up again
+    if (closureFlushForced(this)) { this._update(); return; }
     if (this._pendingUpdate) return;
     this._pendingUpdate = true;
     requestAnimationFrame(() => {
@@ -7886,7 +7904,7 @@ class CheckboxTree extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 
@@ -8561,7 +8579,7 @@ class CheckboxGroup extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 
@@ -8712,7 +8730,7 @@ class ClosureTabBar extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 
@@ -8938,7 +8956,7 @@ class ClosureSummary extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 
@@ -9067,7 +9085,7 @@ class ClosureFormRow extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 
@@ -9209,7 +9227,7 @@ class ClosureDataSource extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 

@@ -17,6 +17,7 @@ selection state between them.
 | Attribute | Description |
 |---|---|
 | `name="x"`           | form field name |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `output="flat"`      | flat array (default) — every tree's leaves concatenated |
 | `output="sections"`  | object `{ treeName: [[path, v, vt], …] }` |
 | `branch-name="omit"` | child trees leave their own name out of the paths (`/<item>/…`); default `include` (`/<treeName>/<item>/…`) |
@@ -189,7 +190,7 @@ class CheckboxGroup extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 

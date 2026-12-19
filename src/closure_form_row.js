@@ -11,6 +11,7 @@ Light-DOM only — styles are injected once into `<head>`.
 | Attribute | Description |
 |---|---|
 | `cols="*,4em,6em"` | grid template — `*` becomes `1fr`, integers become `Nfr`, anything else passes verbatim |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `labels="top"`     | labels above fields (default) |
 | `labels="side"` / `labels="left"` | labels to the left, inline with the field |
 | `labels="right"`   | labels to the right |
@@ -156,7 +157,7 @@ class ClosureFormRow extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 

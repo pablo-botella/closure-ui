@@ -27,6 +27,7 @@ The source must:
 | Attribute | Description |
 |---|---|
 | `source="id"` | id of the source element |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 
 ## Methods
 
@@ -81,7 +82,7 @@ class ClosureSummary extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 

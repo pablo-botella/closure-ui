@@ -112,6 +112,42 @@ the list; a name that is not listed goes as the DOM holds it.
 whenever they build their fields, so it holds for both ways of sending:
 through a `<closure-template>` and through `free` / `url`.
 
+## `closure-ui-flush="forced"` — do not wait for a frame
+
+Some components put part of their work off to the next frame of the
+browser (`requestAnimationFrame`): `<closure-row-viewer>` writes the row it
+shows, and several components start when they are added to a page that is
+already loaded. A browser gives no frames to a view that is not seen — a
+tab in the background, a web view of an application that is hidden — so
+there that work waits until the view shows up again.
+
+`closure-ui-flush="forced"` takes the wait away. Write it on the component, or on any
+element that contains it (a `<target-closure>`, `<body>`): the nearest
+`closure-ui-flush` attribute is the one that counts, so an element inside can carry
+another value and go on waiting for its frame.
+
+```html
+<body closure-ui-flush="forced">
+  <closure-data-grid id="orders"> … </closure-data-grid>
+  <closure-row-viewer target="orders"> … </closure-row-viewer>
+</body>
+```
+
+| Component | With `closure-ui-flush="forced"` |
+|---|---|
+| `<closure-row-viewer>` | writes the row the moment the grid gives it |
+| `<closure-lightbox>`, `<closure-tab-bar>`, `<closure-summary>`, `<closure-dashboard>`, `<closure-form-row>`, `<closure-data-source>`, `<closure-checkbox-group>`, `<closure-checkbox-tree>` | added to a page already loaded, start as soon as the script that added them ends, instead of in the next frame |
+
+Without the attribute nothing changes. What measures the page is not
+touched by it, since a measure needs the page laid out: the layout of
+`<closure-data-grid>`, `<status-buttons>` and `<status-part>` still go by
+frames. A component written in a page that is still loading starts when
+the page ends loading, with or without the attribute.
+
+`closureFlushForced(el)` tells whether it holds for an element, and
+`closureDefer(el, fn)` runs `fn` in the next frame, or right after the
+running script when it does.
+
 ## `closureBindRow(root, row, opts?)`
 
 Writes the fields of `row` onto the descendants of `root` that carry binding
@@ -465,6 +501,21 @@ function closureFieldNames(el) {
 function closureFieldName(names, name) {
   var listed = names[String(name).toLowerCase()];
   return listed === undefined ? name : listed;
+}
+
+// ---- closure-ui-flush="forced": work that does not wait for a frame. A view that is
+// not seen gets no frames, so what waits for one stays undone there.
+// The nearest `closure-ui-flush` attribute, on the element or above it, is the one read.
+function closureFlushForced(el) {
+  var holder = el && el.closest ? el.closest('[closure-ui-flush]') : null;
+  return !!holder && holder.getAttribute('closure-ui-flush') === 'forced';
+}
+
+// Runs fn in the next frame; with closure-ui-flush="forced", right after the running
+// script — by then whatever was added with the element is in the page.
+function closureDefer(el, fn) {
+  if (closureFlushForced(el)) queueMicrotask(fn);
+  else requestAnimationFrame(fn);
 }
 
 function applyWidthRange(el) {

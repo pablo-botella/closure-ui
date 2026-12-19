@@ -16,6 +16,7 @@ tab) an optional enable/disable toggle, nothing more.
 | Attribute | Description |
 |---|---|
 | `active="name"` | initially active tab (default: first tab) |
+| `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 
 ## Children
 
@@ -115,7 +116,7 @@ class ClosureTabBar extends HTMLElement {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
-      requestAnimationFrame(init);
+      closureDefer(self, init);
     }
   }
 
