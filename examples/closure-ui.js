@@ -3149,7 +3149,10 @@ class ClosureBtn extends HTMLElement {
     const targetId = this.getAttribute('target-id') || '';
     const dest = targetId ? document.getElementById(targetId) : this;
     if (dest) {
-      dest.dispatchEvent(new CustomEvent(eventName, { bubbles: true }));
+      // detail.source: with target-id the event starts at another element (a
+      // <target-closure>), which then finds the button and its getBtnData()
+      // here, as it does for <closure-btn-item>
+      dest.dispatchEvent(new CustomEvent(eventName, { bubbles: true, detail: { source: this } }));
     }
   }
 

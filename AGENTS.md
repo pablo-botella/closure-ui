@@ -1699,7 +1699,7 @@ them); button state and form validation stay with the surrounding closure / form
 
 | Event | Bubbles | Cancelable | Detail |
 |---|---|---|---|
-| `btn-action` (or custom `event`) | yes | no | none |
+| `btn-action` (or custom `event`) | yes | no | `{ source }` — the button itself, so a `<target-closure>` reached through `target-id` still reads its `getBtnData()` |
 
 `<target-closure>` reads the button's `getBtnData()` to extract
 `ct-role`, `closure-template` and `data-*` fields when handling the event.
