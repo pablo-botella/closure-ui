@@ -580,6 +580,11 @@ class ClosureDataGrid extends HTMLElement {
         this._setupFillObserver();
         this._setupMasterDetail();
       }
+      // An answer that came while the grid was out of the page was dropped
+      if (this._fetchLost) {
+        this._fetchLost = false;
+        this._reloadPage();
+      }
       return;
     }
     this._initialized = true;
@@ -809,7 +814,8 @@ class ClosureDataGrid extends HTMLElement {
             : [String(cell == null ? '' : cell)];
           if (!val.some(v => cellVals.includes(String(v)))) return false;
         } else {
-          if (String(row[key] || '') !== val) return false;
+          // 0 and false are values, not "no value"
+          if (String(row[key] == null ? '' : row[key]) !== val) return false;
         }
       }
       return true;
@@ -837,7 +843,7 @@ class ClosureDataGrid extends HTMLElement {
           else if (key === 'limit') params[p.name] = ps;
           else if (key === 'page') params[p.name] = this._currentPage;
           else if (key === 'page_size') params[p.name] = ps;
-          else if (key === 'goto_id') { if (this._gotoId) params[p.name] = this._gotoId; }
+          else if (key === 'goto_id') { if (this._gotoId != null && this._gotoId !== '') params[p.name] = this._gotoId; }
         } else if (ns === 'filter') {
           const v = (this._filters || {})[key];
           /*<%% if:mockup %%>*/ console.log('[resolveParams] filter.' + key + ' =', JSON.stringify(v), 'filters=', JSON.stringify(this._filters)); /*<%% end %%>*/
@@ -889,6 +895,9 @@ class ClosureDataGrid extends HTMLElement {
       .then(r => this._readQueryResponse(r))
       .then(resp => {
         if (seq !== this._fetchSeq) return; // a newer request superseded this one
+        // removed from the page while the request was in flight: the answer is
+        // not painted nor announced; the grid asks again if it comes back
+        if (!this.isConnected) { this._fetchLost = true; return; }
         if (resp.error) { this._showError(resp.error); return; }
         this._gotoId = null; // one-shot: don't resend on later requests
         this._allRows = resp.data || [];
@@ -904,7 +913,9 @@ class ClosureDataGrid extends HTMLElement {
       })
       .catch(err => {
         console.error('static fetch error:', err);
-        if (seq === this._fetchSeq) this._showError(err.message);
+        if (seq !== this._fetchSeq) return;
+        if (!this.isConnected) { this._fetchLost = true; return; }
+        this._showError(err.message);
       });
   }
 
@@ -930,6 +941,9 @@ class ClosureDataGrid extends HTMLElement {
       .then(r => this._readQueryResponse(r))
       .then(resp => {
         if (seq !== this._fetchSeq) return; // a newer request superseded this one
+        // removed from the page while the request was in flight: the answer is
+        // not painted nor announced; the grid asks again if it comes back
+        if (!this.isConnected) { this._fetchLost = true; return; }
         if (resp.error) { this._showError(resp.error); return; }
         this._gotoId = null; // one-shot: don't resend on later requests
         const res = resp.result || {};
@@ -951,6 +965,7 @@ class ClosureDataGrid extends HTMLElement {
       .catch(err => {
         console.error('dynamic fetch error:', err);
         if (seq === this._fetchSeq) {
+          if (!this.isConnected) { this._fetchLost = true; return; }
           this._pendingFocusIdx = null; // don't let it leak into a later render
           this._showError(err.message);
         }
@@ -1188,7 +1203,12 @@ class ClosureDataGrid extends HTMLElement {
     return parseInt(ps, 10) || this._total;
   }
 
-  get totalPages() { return Math.max(1, Math.ceil(this._total / this.pageSize)); }
+  // With no rows and no explicit size the page size is 0: one empty page,
+  // not 0 / 0
+  get totalPages() {
+    const ps = this.pageSize;
+    return ps > 0 ? Math.max(1, Math.ceil(this._total / ps)) : 1;
+  }
 
   // ---
   // No header row: asked for with `headless`, or the rows are cards — there
@@ -2766,7 +2786,8 @@ class ClosureDataGrid extends HTMLElement {
   refresh(opts) {
     this._currentPage = 1;
     this._selectedIdx = 0;
-    if (opts && opts.goto) this._gotoId = opts.goto;
+    // an id of 0 is an id
+    if (opts && opts.goto != null && opts.goto !== '') this._gotoId = opts.goto;
     if (this._isDynamic) {
       this._fetchDynamic();
     } else if (this._isStaticByRequest) {

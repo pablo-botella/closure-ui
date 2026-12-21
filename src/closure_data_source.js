@@ -81,17 +81,25 @@ class ClosureDataSource extends HTMLElement {
 
   // ---
   connectedCallback() {
-    if (this._initialized) {
+    if (this._built) {
       // Reconnect: re-attach the control listeners removed on disconnect
       (this._controlBindings || []).forEach(function(cb) {
         cb.control.addEventListener('change', cb.fn);
       });
       return;
     }
+    if (this._initPending) return;
     this._initialized = true;
+    this._initPending = true;
     this.style.display = 'none';
     var self = this;
-    var init = function() { self._build(); };
+    // Removed before its start came: it builds nothing, and touches no
+    // <select>. Put back in the page, it starts then
+    var init = function() {
+      self._initPending = false;
+      if (!self.isConnected) return;
+      self._build();
+    };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
@@ -106,6 +114,7 @@ class ClosureDataSource extends HTMLElement {
   }
 
   _build() {
+    this._built = true;
     this._data = this._parseRows();
     this._bindings = this._parseBindings();
     this._bindAll();

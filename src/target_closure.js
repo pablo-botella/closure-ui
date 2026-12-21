@@ -314,9 +314,18 @@ class TargetClosure extends HTMLElement {
       if (mode === 'forms' || mode === 'all' ||
           (mode === 'targeted' && form.hasAttribute('response-lightbox'))) {
         e.preventDefault();
-        this._fetchAndReplace(form.action || window.location.href, {
-          method: form.method || 'POST',
-          body: new URLSearchParams(new FormData(form)),
+        // The attributes, not form.action / form.method: a control of the
+        // form called `action` or `method` shadows the property. Resolved
+        // as the properties are: the action against the base of the page
+        // (none: the page itself), the method `get` unless it says `post`
+        // (or `dialog`).
+        var actionAttr = form.getAttribute('action');
+        var methodAttr = (form.getAttribute('method') || '').toLowerCase();
+        this._fetchAndReplace(actionAttr ? new URL(actionAttr, document.baseURI).href : window.location.href, {
+          method: methodAttr === 'post' || methodAttr === 'dialog' ? methodAttr : 'get',
+          // e.submitter: the button that sent the form goes as a field, as
+          // in a native submit (a form with Save and Delete says which)
+          body: new URLSearchParams(new FormData(form, e.submitter || undefined)),
           preserveQuery: form.hasAttribute('preserve')
         });
       }
@@ -458,8 +467,11 @@ class TargetClosure extends HTMLElement {
         if (opts.preserveQuery) {
           // Opt-out (`preserve` on the form): keep the action's existing query
           // string and append the form data to it, instead of the W3C replace.
-          var sep = url.includes('?') ? '&' : '?';
-          url = url + sep + opts.body.toString();
+          // The fragment is set apart first: what follows a # is not query.
+          var hashAt = url.indexOf('#');
+          var hash = hashAt >= 0 ? url.slice(hashAt) : '';
+          var base = hashAt >= 0 ? url.slice(0, hashAt) : url;
+          url = base + (base.includes('?') ? '&' : '?') + opts.body.toString() + hash;
         } else {
           // W3C: a native GET form submission DISCARDS any query string already
           // on the action and replaces it with the form data — match that.

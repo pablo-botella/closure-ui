@@ -209,9 +209,36 @@ class ClosureHistory extends HTMLElement {
   }
 
   // ---
-  // Compared as text: what is kept is plain data
+  // Compared by value: plain objects, arrays, Map, Set and Date. Anything
+  // else that is not the very same value counts as different, so it is
+  // written again instead of being lost
   _same(a, b) {
-    try { return JSON.stringify(a) === JSON.stringify(b); } catch (err) { return false; }
+    if (a === b) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+      return a !== a && b !== b; // NaN
+    }
+    const proto = Object.getPrototypeOf(a);
+    if (proto !== Object.getPrototypeOf(b)) return false;
+    const self = this;
+    if (Array.isArray(a)) {
+      return a.length === b.length && a.every(function(v, i) { return self._same(v, b[i]); });
+    }
+    if (a instanceof Date) return a.getTime() === b.getTime();
+    if (a instanceof Map) {
+      if (a.size !== b.size) return false;
+      for (const [k, v] of a) { if (!b.has(k) || !this._same(v, b.get(k))) return false; }
+      return true;
+    }
+    if (a instanceof Set) {
+      if (a.size !== b.size) return false;
+      for (const v of a) { if (!b.has(v)) return false; }
+      return true;
+    }
+    if (proto !== Object.prototype && proto !== null) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(function(k) {
+      return Object.prototype.hasOwnProperty.call(b, k) && self._same(a[k], b[k]);
+    });
   }
 
   // ---

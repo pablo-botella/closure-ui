@@ -103,7 +103,15 @@ class ClosureTabBar extends HTMLElement {
   ].join('\n');
 
   connectedCallback() {
-    if (this._initialized) return;
+    if (this._initialized) {
+      // Reconnect: listen again to the show-source checkboxes dropped on
+      // disconnect, and take the state they have now
+      (this._showSourceBindings || []).forEach(function(b) {
+        b.src.addEventListener('change', b.fn);
+        b.fn();
+      });
+      return;
+    }
     this._initialized = true;
     if (!document.getElementById(ClosureTabBar._styleId)) {
       var s = document.createElement('style');
@@ -118,6 +126,13 @@ class ClosureTabBar extends HTMLElement {
     } else {
       closureDefer(self, init);
     }
+  }
+
+  disconnectedCallback() {
+    // the checkboxes live outside the bar: let go of them
+    (this._showSourceBindings || []).forEach(function(b) {
+      b.src.removeEventListener('change', b.fn);
+    });
   }
 
   _build() {
@@ -159,6 +174,7 @@ class ClosureTabBar extends HTMLElement {
 
   _bindShowSources() {
     var self = this;
+    this._showSourceBindings = [];
     this._getTabs().forEach(function(tab) {
       var srcId = tab.getAttribute('show-source');
       if (!srcId) return;
@@ -166,10 +182,12 @@ class ClosureTabBar extends HTMLElement {
       if (!src) return;
       // Apply initial state
       self._applyShowSource(tab, src.checked);
-      // Listen for changes
-      src.addEventListener('change', function() {
-        self._applyShowSource(tab, src.checked);
-      });
+      // Listen for changes — kept, so disconnect can stop listening and a
+      // reconnect listen again. A bar built while out of the page starts
+      // listening when it comes back
+      var fn = function() { self._applyShowSource(tab, src.checked); };
+      self._showSourceBindings.push({ src: src, fn: fn });
+      if (self.isConnected) src.addEventListener('change', fn);
     });
   }
 

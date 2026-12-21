@@ -337,7 +337,11 @@ class ClosureDashboard extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this._initialized) return;
+    if (this._initialized) {
+      // Reconnect: listen again to the signals dropped on disconnect
+      (this._docListeners || []).forEach(function(l) { document.addEventListener(l.ev, l.fn); });
+      return;
+    }
     this._initialized = true;
     if (!document.getElementById(ClosureDashboard._styleId)) {
       var s = document.createElement('style');
@@ -352,6 +356,20 @@ class ClosureDashboard extends HTMLElement {
     } else {
       closureDefer(self, init);
     }
+  }
+
+  disconnectedCallback() {
+    // A dashboard out of the page obeys no signal (activate-on, dash-select)
+    (this._docListeners || []).forEach(function(l) { document.removeEventListener(l.ev, l.fn); });
+  }
+
+  // A listener on document, kept so disconnect can drop it and a reconnect
+  // put it back. A dashboard built while out of the page starts listening
+  // when it comes back
+  _listenDocument(ev, fn) {
+    if (!this._docListeners) this._docListeners = [];
+    this._docListeners.push({ ev: ev, fn: fn });
+    if (this.isConnected) document.addEventListener(ev, fn);
   }
 
   _initDom() {
@@ -454,7 +472,7 @@ class ClosureDashboard extends HTMLElement {
         if (!item.hasAttribute('tabindex')) item.setAttribute('tabindex', '0');
         var ev = item.getAttribute('activate-on');
         if (ev) {
-          document.addEventListener(ev, function() { self._activate(item); });
+          self._listenDocument(ev, function() { self._activate(item); });
         }
         // closure-btn contract by duck typing: any btn-action source with a
         // getBtnData() is a valid closure button (see target-closure)
@@ -476,7 +494,7 @@ class ClosureDashboard extends HTMLElement {
     }
 
     // Well-known signal: <signal-event name="dash-select" data-item="x">
-    document.addEventListener('dash-select', function(e) {
+    this._listenDocument('dash-select', function(e) {
       if (e.detail && e.detail.item) self.select(e.detail.item);
     });
 

@@ -187,7 +187,8 @@ class ClockDisplay extends HTMLElement {
     // still waiting for its first sync, leave the placeholder be.
     if (!this._elSource) return;
     this._build();
-    if (this._started) this._startTicking();
+    // out of the page nothing ticks: connectedCallback starts it again
+    if (this._started && this.isConnected) this._startTicking();
   }
 
   disconnectedCallback() {
@@ -247,14 +248,19 @@ class ClockDisplay extends HTMLElement {
         ? (m[1].charAt(0) === '-' ? -1 : 1) * (Math.abs(parseInt(m[1], 10)) * 60 + parseInt(m[2], 10))
         : 0;
       const serverMs = new Date(txt).getTime();
+      // a 200 that is not a timestamp (a login page, an empty body)
+      if (!Number.isFinite(serverMs)) throw new Error('not a timestamp');
       const roundtrip = (t1 - t0) / 2;
       this._offset = serverMs - t1 + roundtrip;
       this._synced = true;
       this._elSource.textContent = this._dot ? '●' : 'Server Time';
     } catch {
-      // Sync failed: fall back to the local clock, not UTC
+      // Sync failed: fall back to the local clock, not UTC — and it is no
+      // longer the server's time, whatever an earlier sync said
       this._offset = 0;
       this._tzOffsetMin = -(new Date().getTimezoneOffset());
+      this._synced = false;
+      if (this._elSource) this._elSource.textContent = '';
     }
   }
 

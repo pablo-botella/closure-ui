@@ -207,6 +207,9 @@ class SessionKeepAlive extends HTMLElement {
     // the countdown out of sync with the server and surprise the user with a
     // 401 instead of the graceful expiry screen.
     this._targetTime = Date.now() + this._remaining * 1000;
+    // Out of the page nothing counts down (an extension answered after the
+    // element was removed): connectedCallback starts it again
+    if (!this.isConnected) return;
     if (this._timerActive || this._remaining <= 0) return;
     this._timer = setInterval(this._tick, 1000);
     this._timerActive = true;

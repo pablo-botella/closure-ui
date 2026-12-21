@@ -279,7 +279,9 @@ class CheckboxGroup extends HTMLElement {
         var subset = data.filter(function(entry) {
           return entry[0].indexOf(prefix) === 0;
         });
-        if (subset.length > 0) tree.setValues(subset);
+        // an empty part too: a tree the list does not name is all off, as
+        // setValues of the tree itself leaves it
+        tree.setValues(subset);
       });
     }
 

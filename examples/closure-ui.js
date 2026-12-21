@@ -27,9 +27,11 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
   // the existing query params in as leading fields so they survive (same
   // semantics as the `preserve` opt-in on captured GET forms)
   if (isGet && (opts.preserve || (el && el.hasAttribute('preserve')))) {
-    var qi = (url || '').indexOf('?');
+    // the fragment is set apart first: what follows a # is not query
+    var noHash = (url || '').split('#')[0];
+    var qi = noHash.indexOf('?');
     if (qi >= 0) {
-      new URLSearchParams(url.slice(qi + 1)).forEach(function(v, k) { addField(k, v); });
+      new URLSearchParams(noHash.slice(qi + 1)).forEach(function(v, k) { addField(k, v); });
     }
   }
 
@@ -96,10 +98,11 @@ function closureRowField(row, field, parents) {
 }
 
 // The value of a field of a row, as text. A field the row lacks, or null, is
-// the empty text
+// the empty text. Only the row's own fields count: a name every object
+// inherits (`constructor`, `toString`) is a field the row lacks
 function closureRowText(row, field, parents) {
   var at = closureRowField(row, field, parents);
-  var v = at.row ? at.row[at.name] : undefined;
+  var v = at.row && Object.prototype.hasOwnProperty.call(at.row, at.name) ? at.row[at.name] : undefined;
   return v === undefined || v === null ? '' : String(v);
 }
 
@@ -445,9 +448,36 @@ class ClosureHistory extends HTMLElement {
   }
 
   // ---
-  // Compared as text: what is kept is plain data
+  // Compared by value: plain objects, arrays, Map, Set and Date. Anything
+  // else that is not the very same value counts as different, so it is
+  // written again instead of being lost
   _same(a, b) {
-    try { return JSON.stringify(a) === JSON.stringify(b); } catch (err) { return false; }
+    if (a === b) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+      return a !== a && b !== b; // NaN
+    }
+    const proto = Object.getPrototypeOf(a);
+    if (proto !== Object.getPrototypeOf(b)) return false;
+    const self = this;
+    if (Array.isArray(a)) {
+      return a.length === b.length && a.every(function(v, i) { return self._same(v, b[i]); });
+    }
+    if (a instanceof Date) return a.getTime() === b.getTime();
+    if (a instanceof Map) {
+      if (a.size !== b.size) return false;
+      for (const [k, v] of a) { if (!b.has(k) || !this._same(v, b.get(k))) return false; }
+      return true;
+    }
+    if (a instanceof Set) {
+      if (a.size !== b.size) return false;
+      for (const v of a) { if (!b.has(v)) return false; }
+      return true;
+    }
+    if (proto !== Object.prototype && proto !== null) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(function(k) {
+      return Object.prototype.hasOwnProperty.call(b, k) && self._same(a[k], b[k]);
+    });
   }
 
   // ---
@@ -1021,7 +1051,8 @@ class ClockDisplay extends HTMLElement {
     // still waiting for its first sync, leave the placeholder be.
     if (!this._elSource) return;
     this._build();
-    if (this._started) this._startTicking();
+    // out of the page nothing ticks: connectedCallback starts it again
+    if (this._started && this.isConnected) this._startTicking();
   }
 
   disconnectedCallback() {
@@ -1081,14 +1112,19 @@ class ClockDisplay extends HTMLElement {
         ? (m[1].charAt(0) === '-' ? -1 : 1) * (Math.abs(parseInt(m[1], 10)) * 60 + parseInt(m[2], 10))
         : 0;
       const serverMs = new Date(txt).getTime();
+      // a 200 that is not a timestamp (a login page, an empty body)
+      if (!Number.isFinite(serverMs)) throw new Error('not a timestamp');
       const roundtrip = (t1 - t0) / 2;
       this._offset = serverMs - t1 + roundtrip;
       this._synced = true;
       this._elSource.textContent = this._dot ? '●' : 'Server Time';
     } catch {
-      // Sync failed: fall back to the local clock, not UTC
+      // Sync failed: fall back to the local clock, not UTC — and it is no
+      // longer the server's time, whatever an earlier sync said
       this._offset = 0;
       this._tzOffsetMin = -(new Date().getTimezoneOffset());
+      this._synced = false;
+      if (this._elSource) this._elSource.textContent = '';
     }
   }
 
@@ -1878,9 +1914,18 @@ class TargetClosure extends HTMLElement {
       if (mode === 'forms' || mode === 'all' ||
           (mode === 'targeted' && form.hasAttribute('response-lightbox'))) {
         e.preventDefault();
-        this._fetchAndReplace(form.action || window.location.href, {
-          method: form.method || 'POST',
-          body: new URLSearchParams(new FormData(form)),
+        // The attributes, not form.action / form.method: a control of the
+        // form called `action` or `method` shadows the property. Resolved
+        // as the properties are: the action against the base of the page
+        // (none: the page itself), the method `get` unless it says `post`
+        // (or `dialog`).
+        var actionAttr = form.getAttribute('action');
+        var methodAttr = (form.getAttribute('method') || '').toLowerCase();
+        this._fetchAndReplace(actionAttr ? new URL(actionAttr, document.baseURI).href : window.location.href, {
+          method: methodAttr === 'post' || methodAttr === 'dialog' ? methodAttr : 'get',
+          // e.submitter: the button that sent the form goes as a field, as
+          // in a native submit (a form with Save and Delete says which)
+          body: new URLSearchParams(new FormData(form, e.submitter || undefined)),
           preserveQuery: form.hasAttribute('preserve')
         });
       }
@@ -2014,8 +2059,11 @@ class TargetClosure extends HTMLElement {
         if (opts.preserveQuery) {
           // Opt-out (`preserve` on the form): keep the action's existing query
           // string and append the form data to it, instead of the W3C replace.
-          var sep = url.includes('?') ? '&' : '?';
-          url = url + sep + opts.body.toString();
+          // The fragment is set apart first: what follows a # is not query.
+          var hashAt = url.indexOf('#');
+          var hash = hashAt >= 0 ? url.slice(hashAt) : '';
+          var base = hashAt >= 0 ? url.slice(0, hashAt) : url;
+          url = base + (base.includes('?') ? '&' : '?') + opts.body.toString() + hash;
         } else {
           // W3C: a native GET form submission DISCARDS any query string already
           // on the action and replaces it with the form data — match that.
@@ -3619,7 +3667,11 @@ class ClosureLightbox extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this._initialized) return;
+    if (this._initialized) {
+      // Reconnect: disconnect dropped the tag subscription — take it again
+      if (this._domReady) this._subscribeToClosure();
+      return;
+    }
     this._initialized = true;
     if (!document.getElementById(ClosureLightbox._styleId)) {
       var s = document.createElement('style');
@@ -3696,6 +3748,9 @@ class ClosureLightbox extends HTMLElement {
 
   _subscribeToClosure() {
     if (!this._closure || !this._closure.subscribeTag) return;
+    // once, and only in the page: out of it the reconnect subscribes
+    if (this._closure.unsubscribeTag) this._closure.unsubscribeTag('lightbox-response-item', this);
+    if (!this.isConnected) return;
     this._closure.subscribeTag('lightbox-response-item', this);
   }
 
@@ -4130,7 +4185,11 @@ class ClosureDashboard extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this._initialized) return;
+    if (this._initialized) {
+      // Reconnect: listen again to the signals dropped on disconnect
+      (this._docListeners || []).forEach(function(l) { document.addEventListener(l.ev, l.fn); });
+      return;
+    }
     this._initialized = true;
     if (!document.getElementById(ClosureDashboard._styleId)) {
       var s = document.createElement('style');
@@ -4145,6 +4204,20 @@ class ClosureDashboard extends HTMLElement {
     } else {
       closureDefer(self, init);
     }
+  }
+
+  disconnectedCallback() {
+    // A dashboard out of the page obeys no signal (activate-on, dash-select)
+    (this._docListeners || []).forEach(function(l) { document.removeEventListener(l.ev, l.fn); });
+  }
+
+  // A listener on document, kept so disconnect can drop it and a reconnect
+  // put it back. A dashboard built while out of the page starts listening
+  // when it comes back
+  _listenDocument(ev, fn) {
+    if (!this._docListeners) this._docListeners = [];
+    this._docListeners.push({ ev: ev, fn: fn });
+    if (this.isConnected) document.addEventListener(ev, fn);
   }
 
   _initDom() {
@@ -4247,7 +4320,7 @@ class ClosureDashboard extends HTMLElement {
         if (!item.hasAttribute('tabindex')) item.setAttribute('tabindex', '0');
         var ev = item.getAttribute('activate-on');
         if (ev) {
-          document.addEventListener(ev, function() { self._activate(item); });
+          self._listenDocument(ev, function() { self._activate(item); });
         }
         // closure-btn contract by duck typing: any btn-action source with a
         // getBtnData() is a valid closure button (see target-closure)
@@ -4269,7 +4342,7 @@ class ClosureDashboard extends HTMLElement {
     }
 
     // Well-known signal: <signal-event name="dash-select" data-item="x">
-    document.addEventListener('dash-select', function(e) {
+    this._listenDocument('dash-select', function(e) {
       if (e.detail && e.detail.item) self.select(e.detail.item);
     });
 
@@ -5574,6 +5647,11 @@ class ClosureDataGrid extends HTMLElement {
         this._setupFillObserver();
         this._setupMasterDetail();
       }
+      // An answer that came while the grid was out of the page was dropped
+      if (this._fetchLost) {
+        this._fetchLost = false;
+        this._reloadPage();
+      }
       return;
     }
     this._initialized = true;
@@ -5803,7 +5881,8 @@ class ClosureDataGrid extends HTMLElement {
             : [String(cell == null ? '' : cell)];
           if (!val.some(v => cellVals.includes(String(v)))) return false;
         } else {
-          if (String(row[key] || '') !== val) return false;
+          // 0 and false are values, not "no value"
+          if (String(row[key] == null ? '' : row[key]) !== val) return false;
         }
       }
       return true;
@@ -5831,7 +5910,7 @@ class ClosureDataGrid extends HTMLElement {
           else if (key === 'limit') params[p.name] = ps;
           else if (key === 'page') params[p.name] = this._currentPage;
           else if (key === 'page_size') params[p.name] = ps;
-          else if (key === 'goto_id') { if (this._gotoId) params[p.name] = this._gotoId; }
+          else if (key === 'goto_id') { if (this._gotoId != null && this._gotoId !== '') params[p.name] = this._gotoId; }
         } else if (ns === 'filter') {
           const v = (this._filters || {})[key];
           
@@ -5883,6 +5962,9 @@ class ClosureDataGrid extends HTMLElement {
       .then(r => this._readQueryResponse(r))
       .then(resp => {
         if (seq !== this._fetchSeq) return; // a newer request superseded this one
+        // removed from the page while the request was in flight: the answer is
+        // not painted nor announced; the grid asks again if it comes back
+        if (!this.isConnected) { this._fetchLost = true; return; }
         if (resp.error) { this._showError(resp.error); return; }
         this._gotoId = null; // one-shot: don't resend on later requests
         this._allRows = resp.data || [];
@@ -5898,7 +5980,9 @@ class ClosureDataGrid extends HTMLElement {
       })
       .catch(err => {
         console.error('static fetch error:', err);
-        if (seq === this._fetchSeq) this._showError(err.message);
+        if (seq !== this._fetchSeq) return;
+        if (!this.isConnected) { this._fetchLost = true; return; }
+        this._showError(err.message);
       });
   }
 
@@ -5924,6 +6008,9 @@ class ClosureDataGrid extends HTMLElement {
       .then(r => this._readQueryResponse(r))
       .then(resp => {
         if (seq !== this._fetchSeq) return; // a newer request superseded this one
+        // removed from the page while the request was in flight: the answer is
+        // not painted nor announced; the grid asks again if it comes back
+        if (!this.isConnected) { this._fetchLost = true; return; }
         if (resp.error) { this._showError(resp.error); return; }
         this._gotoId = null; // one-shot: don't resend on later requests
         const res = resp.result || {};
@@ -5945,6 +6032,7 @@ class ClosureDataGrid extends HTMLElement {
       .catch(err => {
         console.error('dynamic fetch error:', err);
         if (seq === this._fetchSeq) {
+          if (!this.isConnected) { this._fetchLost = true; return; }
           this._pendingFocusIdx = null; // don't let it leak into a later render
           this._showError(err.message);
         }
@@ -6182,7 +6270,12 @@ class ClosureDataGrid extends HTMLElement {
     return parseInt(ps, 10) || this._total;
   }
 
-  get totalPages() { return Math.max(1, Math.ceil(this._total / this.pageSize)); }
+  // With no rows and no explicit size the page size is 0: one empty page,
+  // not 0 / 0
+  get totalPages() {
+    const ps = this.pageSize;
+    return ps > 0 ? Math.max(1, Math.ceil(this._total / ps)) : 1;
+  }
 
   // ---
   // No header row: asked for with `headless`, or the rows are cards — there
@@ -7760,7 +7853,8 @@ class ClosureDataGrid extends HTMLElement {
   refresh(opts) {
     this._currentPage = 1;
     this._selectedIdx = 0;
-    if (opts && opts.goto) this._gotoId = opts.goto;
+    // an id of 0 is an id
+    if (opts && opts.goto != null && opts.goto !== '') this._gotoId = opts.goto;
     if (this._isDynamic) {
       this._fetchDynamic();
     } else if (this._isStaticByRequest) {
@@ -8736,7 +8830,9 @@ class CheckboxGroup extends HTMLElement {
         var subset = data.filter(function(entry) {
           return entry[0].indexOf(prefix) === 0;
         });
-        if (subset.length > 0) tree.setValues(subset);
+        // an empty part too: a tree the list does not name is all off, as
+        // setValues of the tree itself leaves it
+        tree.setValues(subset);
       });
     }
 
@@ -8785,7 +8881,15 @@ class ClosureTabBar extends HTMLElement {
   ].join('\n');
 
   connectedCallback() {
-    if (this._initialized) return;
+    if (this._initialized) {
+      // Reconnect: listen again to the show-source checkboxes dropped on
+      // disconnect, and take the state they have now
+      (this._showSourceBindings || []).forEach(function(b) {
+        b.src.addEventListener('change', b.fn);
+        b.fn();
+      });
+      return;
+    }
     this._initialized = true;
     if (!document.getElementById(ClosureTabBar._styleId)) {
       var s = document.createElement('style');
@@ -8800,6 +8904,13 @@ class ClosureTabBar extends HTMLElement {
     } else {
       closureDefer(self, init);
     }
+  }
+
+  disconnectedCallback() {
+    // the checkboxes live outside the bar: let go of them
+    (this._showSourceBindings || []).forEach(function(b) {
+      b.src.removeEventListener('change', b.fn);
+    });
   }
 
   _build() {
@@ -8841,6 +8952,7 @@ class ClosureTabBar extends HTMLElement {
 
   _bindShowSources() {
     var self = this;
+    this._showSourceBindings = [];
     this._getTabs().forEach(function(tab) {
       var srcId = tab.getAttribute('show-source');
       if (!srcId) return;
@@ -8848,10 +8960,12 @@ class ClosureTabBar extends HTMLElement {
       if (!src) return;
       // Apply initial state
       self._applyShowSource(tab, src.checked);
-      // Listen for changes
-      src.addEventListener('change', function() {
-        self._applyShowSource(tab, src.checked);
-      });
+      // Listen for changes — kept, so disconnect can stop listening and a
+      // reconnect listen again. A bar built while out of the page starts
+      // listening when it comes back
+      var fn = function() { self._applyShowSource(tab, src.checked); };
+      self._showSourceBindings.push({ src: src, fn: fn });
+      if (self.isConnected) src.addEventListener('change', fn);
     });
   }
 
@@ -9281,17 +9395,25 @@ class ClosureDataSource extends HTMLElement {
 
   // ---
   connectedCallback() {
-    if (this._initialized) {
+    if (this._built) {
       // Reconnect: re-attach the control listeners removed on disconnect
       (this._controlBindings || []).forEach(function(cb) {
         cb.control.addEventListener('change', cb.fn);
       });
       return;
     }
+    if (this._initPending) return;
     this._initialized = true;
+    this._initPending = true;
     this.style.display = 'none';
     var self = this;
-    var init = function() { self._build(); };
+    // Removed before its start came: it builds nothing, and touches no
+    // <select>. Put back in the page, it starts then
+    var init = function() {
+      self._initPending = false;
+      if (!self.isConnected) return;
+      self._build();
+    };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
@@ -9306,6 +9428,7 @@ class ClosureDataSource extends HTMLElement {
   }
 
   _build() {
+    this._built = true;
     this._data = this._parseRows();
     this._bindings = this._parseBindings();
     this._bindAll();
@@ -9775,6 +9898,9 @@ class SessionKeepAlive extends HTMLElement {
     // the countdown out of sync with the server and surprise the user with a
     // 401 instead of the graceful expiry screen.
     this._targetTime = Date.now() + this._remaining * 1000;
+    // Out of the page nothing counts down (an extension answered after the
+    // element was removed): connectedCallback starts it again
+    if (!this.isConnected) return;
     if (this._timerActive || this._remaining <= 0) return;
     this._timer = setInterval(this._tick, 1000);
     this._timerActive = true;

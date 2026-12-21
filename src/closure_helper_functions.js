@@ -194,9 +194,11 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
   // the existing query params in as leading fields so they survive (same
   // semantics as the `preserve` opt-in on captured GET forms)
   if (isGet && (opts.preserve || (el && el.hasAttribute('preserve')))) {
-    var qi = (url || '').indexOf('?');
+    // the fragment is set apart first: what follows a # is not query
+    var noHash = (url || '').split('#')[0];
+    var qi = noHash.indexOf('?');
     if (qi >= 0) {
-      new URLSearchParams(url.slice(qi + 1)).forEach(function(v, k) { addField(k, v); });
+      new URLSearchParams(noHash.slice(qi + 1)).forEach(function(v, k) { addField(k, v); });
     }
   }
 
@@ -263,10 +265,11 @@ function closureRowField(row, field, parents) {
 }
 
 // The value of a field of a row, as text. A field the row lacks, or null, is
-// the empty text
+// the empty text. Only the row's own fields count: a name every object
+// inherits (`constructor`, `toString`) is a field the row lacks
 function closureRowText(row, field, parents) {
   var at = closureRowField(row, field, parents);
-  var v = at.row ? at.row[at.name] : undefined;
+  var v = at.row && Object.prototype.hasOwnProperty.call(at.row, at.name) ? at.row[at.name] : undefined;
   return v === undefined || v === null ? '' : String(v);
 }
 

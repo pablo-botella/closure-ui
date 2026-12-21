@@ -131,7 +131,11 @@ class ClosureLightbox extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this._initialized) return;
+    if (this._initialized) {
+      // Reconnect: disconnect dropped the tag subscription — take it again
+      if (this._domReady) this._subscribeToClosure();
+      return;
+    }
     this._initialized = true;
     if (!document.getElementById(ClosureLightbox._styleId)) {
       var s = document.createElement('style');
@@ -208,6 +212,9 @@ class ClosureLightbox extends HTMLElement {
 
   _subscribeToClosure() {
     if (!this._closure || !this._closure.subscribeTag) return;
+    // once, and only in the page: out of it the reconnect subscribes
+    if (this._closure.unsubscribeTag) this._closure.unsubscribeTag('lightbox-response-item', this);
+    if (!this.isConnected) return;
     this._closure.subscribeTag('lightbox-response-item', this);
   }
 
