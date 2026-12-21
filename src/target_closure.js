@@ -98,6 +98,27 @@ Place on **any** descendant of a closure:
 (Native `beforeunload` is hooked when at least one template inside
 declares `<template-lock-dirty block-unload>` — see below.)
 
+### The button that submits a captured form
+
+A captured form is sent as the browser would send it: the button that
+submitted it goes as one more field (its `name` and `value`), so a form with
+*Save* and *Delete* tells the server which one was pressed, and the
+`formaction` / `formmethod` of that button win over the `action` / `method`
+of the form.
+
+```html
+<target-closure capture-inner-content="forms">
+  <form method="post" action="/recipes/save">
+    <input name="title" value="Tomato soup">
+    <button name="op" value="save">Save</button>
+    <button name="op" value="delete" formaction="/recipes/delete">Delete</button>
+  </form>
+</target-closure>
+```
+
+*Save* posts `title=Tomato soup&op=save` to `/recipes/save`; *Delete* posts
+`title=Tomato soup&op=delete` to `/recipes/delete`.
+
 ### Captured GET forms
 
 A captured `method="GET"` form follows native HTML semantics: the form data
@@ -318,9 +339,11 @@ class TargetClosure extends HTMLElement {
         // form called `action` or `method` shadows the property. Resolved
         // as the properties are: the action against the base of the page
         // (none: the page itself), the method `get` unless it says `post`
-        // (or `dialog`).
-        var actionAttr = form.getAttribute('action');
-        var methodAttr = (form.getAttribute('method') || '').toLowerCase();
+        // (or `dialog`). The button that sent the form comes first, as in
+        // a native submit: its `formaction` / `formmethod` win.
+        var sub = e.submitter;
+        var actionAttr = (sub && sub.getAttribute('formaction')) || form.getAttribute('action');
+        var methodAttr = ((sub && sub.getAttribute('formmethod')) || form.getAttribute('method') || '').toLowerCase();
         this._fetchAndReplace(actionAttr ? new URL(actionAttr, document.baseURI).href : window.location.href, {
           method: methodAttr === 'post' || methodAttr === 'dialog' ? methodAttr : 'get',
           // e.submitter: the button that sent the form goes as a field, as

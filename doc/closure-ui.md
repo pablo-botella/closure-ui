@@ -1545,6 +1545,27 @@ Place on **any** descendant of a closure:
 (Native `beforeunload` is hooked when at least one template inside
 declares `<template-lock-dirty block-unload>` — see below.)
 
+### The button that submits a captured form
+
+A captured form is sent as the browser would send it: the button that
+submitted it goes as one more field (its `name` and `value`), so a form with
+*Save* and *Delete* tells the server which one was pressed, and the
+`formaction` / `formmethod` of that button win over the `action` / `method`
+of the form.
+
+```html
+<target-closure capture-inner-content="forms">
+  <form method="post" action="/recipes/save">
+    <input name="title" value="Tomato soup">
+    <button name="op" value="save">Save</button>
+    <button name="op" value="delete" formaction="/recipes/delete">Delete</button>
+  </form>
+</target-closure>
+```
+
+*Save* posts `title=Tomato soup&op=save` to `/recipes/save`; *Delete* posts
+`title=Tomato soup&op=delete` to `/recipes/delete`.
+
 ### Captured GET forms
 
 A captured `method="GET"` form follows native HTML semantics: the form data

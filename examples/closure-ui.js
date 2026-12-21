@@ -1918,9 +1918,11 @@ class TargetClosure extends HTMLElement {
         // form called `action` or `method` shadows the property. Resolved
         // as the properties are: the action against the base of the page
         // (none: the page itself), the method `get` unless it says `post`
-        // (or `dialog`).
-        var actionAttr = form.getAttribute('action');
-        var methodAttr = (form.getAttribute('method') || '').toLowerCase();
+        // (or `dialog`). The button that sent the form comes first, as in
+        // a native submit: its `formaction` / `formmethod` win.
+        var sub = e.submitter;
+        var actionAttr = (sub && sub.getAttribute('formaction')) || form.getAttribute('action');
+        var methodAttr = ((sub && sub.getAttribute('formmethod')) || form.getAttribute('method') || '').toLowerCase();
         this._fetchAndReplace(actionAttr ? new URL(actionAttr, document.baseURI).href : window.location.href, {
           method: methodAttr === 'post' || methodAttr === 'dialog' ? methodAttr : 'get',
           // e.submitter: the button that sent the form goes as a field, as
