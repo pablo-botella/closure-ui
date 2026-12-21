@@ -330,6 +330,47 @@
    <code>free</code> it is just a field of the enclosing form (form-associated), nothing
    happens on change until the form is submitted.</p>
 
+<!-- ============ 9. GET through fetch ============ -->
+<h2>9. A <code>GET</code> through <code>fetch</code> — the fields in the query string</h2>
+<p>With <code>method="GET"</code> in a <code>fetch*</code> mode the fields travel in the query
+   string and the request has no body. As in a native GET form they <strong>replace</strong>
+   the query the url already has; <code>preserve</code> on the
+   <code>&lt;template-url&gt;</code> keeps it and adds the fields to it. The demo server
+   answers what it was asked (<code>/api/echo</code>), so the page shows the request itself.
+   Offline the request fails and the <code>no-response</code> message appears:</p>
+
+<target-closure name="pantry">
+  <closure-template name="ask" send-behavior="fetch">
+    <template-url ct-role="replace" method="GET" url="/api/echo?shelf=top"
+                  response-target-id="ask-result"></template-url>
+    <template-url ct-role="keep" method="GET" preserve url="/api/echo?shelf=top"
+                  response-target-id="ask-result"></template-url>
+    <template-field name="unit" value="jar"></template-field>
+    <template-response-fail type="no-response">
+      <p>⚠ No server: the GET to /api/echo failed (expected offline) — the button did fire the template.</p>
+    </template-response-fail>
+  </closure-template>
+
+  <btn-grid cols="2" no-icon>
+    <closure-btn ct-role="replace" data-item="honey">Ask (fields replace the query)</closure-btn>
+    <closure-btn ct-role="keep" data-item="honey">Ask (<code>preserve</code>)</closure-btn>
+  </btn-grid>
+  <div id="ask-result"></div>
+</target-closure>
+
+<pre>&lt;closure-template name="ask" send-behavior="fetch"&gt;
+  &lt;template-url ct-role="replace" method="GET" url="/api/echo?shelf=top"
+                response-target-id="ask-result"&gt;&lt;/template-url&gt;
+  &lt;template-url ct-role="keep" method="GET" preserve url="/api/echo?shelf=top"
+                response-target-id="ask-result"&gt;&lt;/template-url&gt;
+  &lt;template-field name="unit" value="jar"&gt;&lt;/template-field&gt;
+&lt;/closure-template&gt;
+
+&lt;closure-btn ct-role="replace" data-item="honey"&gt;…&lt;/closure-btn&gt;
+&lt;!-- GET /api/echo?item=honey&amp;unit=jar --&gt;
+&lt;closure-btn ct-role="keep" data-item="honey"&gt;…&lt;/closure-btn&gt;
+&lt;!-- GET /api/echo?shelf=top&amp;item=honey&amp;unit=jar --&gt;</pre>
+
 <p><a href="index.html">← Back to index</a></p>
 
 <script src="closure-ui.js"></script>

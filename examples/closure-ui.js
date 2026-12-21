@@ -63,10 +63,22 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
     return;
   }
 
+  closureSubmitHiddenForm(form);
+}
+
+// Submits a hidden form built by the library and drops its node, so it
+// can't orphan in <body> on a download / new-tab action (no navigation).
+// A control of a form shadows the property of the form that has its name:
+// with a field called `submit` (or `remove`), `form.submit` is that field,
+// not the method. So both methods are taken from the prototypes, and the
+// node is dropped even when the submit throws.
+function closureSubmitHiddenForm(form) {
   document.body.appendChild(form);
-  form.submit();
-  form.remove(); // drop the node post-submit so it can't orphan
-                 // in <body> on a download / new-tab action
+  try {
+    HTMLFormElement.prototype.submit.call(form);
+  } finally {
+    Element.prototype.remove.call(form);
+  }
 }
 
 // ---- Row binding: shared by <closure-row-viewer> and the <grid-card> of
@@ -2284,7 +2296,18 @@ class ClosureTemplate extends HTMLElement {
       var fetchOpts = { method: method, credentials: 'same-origin' };
       var headers = this._getHeaders();
 
-      if (sendBehavior === 'fetch-json') {
+      if (/^(get|head)$/i.test(method)) {
+        // GET / HEAD carry no body (fetch rejects one): the fields go in the
+        // query string, whatever the send-behavior. As in a native GET form
+        // they replace the query the url already has, unless the
+        // <template-url> says `preserve`; repeated names and the fragment
+        // are kept.
+        var getUrl = new URL(fetchUrl, document.baseURI);
+        var getUrlEl = this._findUrlElement(role);
+        if (!(getUrlEl && getUrlEl.hasAttribute('preserve'))) getUrl.search = '';
+        new FormData(form).forEach(function(v, k) { getUrl.searchParams.append(k, v); });
+        fetchUrl = getUrl.href;
+      } else if (sendBehavior === 'fetch-json') {
         var jsonData = {};
         new FormData(form).forEach(function(v, k) {
           // Preserve repeated names (checkbox groups, <select multiple>):
@@ -2318,11 +2341,10 @@ class ClosureTemplate extends HTMLElement {
         self._handleFail('no-response', 0, err.message, responseAttrs);
       });
     } else {
-      document.body.appendChild(form);
-      form.submit();
-      form.remove(); // submit is already initiated; drop the node so it
-                     // can't orphan in <body> when the action is a
-                     // download or opens a new tab (no navigation).
+      // shared with closureFreeSubmit: a field may be called `submit`, and
+      // the node is dropped once the submit is initiated, so it can't
+      // orphan in <body> when the action is a download or opens a new tab
+      closureSubmitHiddenForm(form);
     }
   }
 
@@ -3080,7 +3102,9 @@ class ClosureBtn extends HTMLElement {
           this._focusItem(items, idx);
         } else if (e.key === 'Enter' && this._focusedItem) {
           e.preventDefault();
-          this._focusedItem._dispatch();
+          // same activation as a click on the item: an item with `url`
+          // submits there, the others dispatch the event
+          this._focusedItem._activate();
           toggle(false);
         }
       };
@@ -3141,6 +3165,16 @@ class ClosureBtn extends HTMLElement {
       this.shadowRoot.appendChild(style);
       this.shadowRoot.appendChild(a);
     }
+  }
+
+  // A click made by program (`el.click()`, the `trigger-click` directive)
+  // lands on the host, but what listens is the anchor inside the shadow
+  // root: pass it on, so it does what a click of the user does. The click
+  // of the anchor still reaches the host and the page, as a real one.
+  click() {
+    const a = this.shadowRoot && this.shadowRoot.querySelector('a');
+    if (a) a.click();
+    else super.click();
   }
 
   _dispatch() {
@@ -3339,28 +3373,38 @@ class ClosureBtnItem extends HTMLElement {
     const slot = document.createElement('slot');
     a.appendChild(slot);
 
-    const url = this.getAttribute('url') || '';
-    if (url) {
-      const self = this;
-      a.addEventListener('click', (e) => {
-        e.preventDefault();
-        if (self.hasAttribute('disabled')) return;
-        // Shared free-mode form; getBtnData() keeps the parent-menu merge.
-        // `target`: the window the answer opens in — its own, else the menu's
-        const menu = self.closest('closure-btn');
-        const target = self.getAttribute('target') || (menu && menu.getAttribute('target')) || '';
-        closureFreeSubmit(self, url, 'post', { target: target });
-      });
-    } else {
-      a.addEventListener('click', (e) => {
-        e.preventDefault();
-        this._dispatch();
-      });
-    }
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      this._activate();
+    });
 
     this.shadowRoot.innerHTML = '';
     this.shadowRoot.appendChild(style);
     this.shadowRoot.appendChild(a);
+  }
+
+  // A click made by program (`el.click()`, the `trigger-click` directive)
+  // lands on the host, but what listens is the anchor inside the shadow
+  // root: pass it on, so it does what a click of the user does. The click
+  // of the anchor still reaches the host and the page, as a real one.
+  click() {
+    const a = this.shadowRoot && this.shadowRoot.querySelector('a');
+    if (a) a.click();
+    else super.click();
+  }
+
+  // The one activation of the item, for the mouse (the click above) and for
+  // the keyboard (Enter in the menu of the parent <closure-btn>): with `url`
+  // it submits there, without it it dispatches the event.
+  _activate() {
+    if (this.hasAttribute('disabled')) return;
+    const url = this.getAttribute('url') || '';
+    if (!url) { this._dispatch(); return; }
+    // Shared free-mode form; getBtnData() keeps the parent-menu merge.
+    // `target`: the window the answer opens in — its own, else the menu's
+    const menu = this.closest('closure-btn');
+    const target = this.getAttribute('target') || (menu && menu.getAttribute('target')) || '';
+    closureFreeSubmit(this, url, 'post', { target: target });
   }
 
   _dispatch() {
@@ -3663,6 +3707,7 @@ class ClosureLightbox extends HTMLElement {
     if (this._closure && this._closure.unsubscribeTag) {
       this._closure.unsubscribeTag('lightbox-response-item', this);
     }
+    this._clearDelay();
   }
 
   onClosureTag(tag, el) {
@@ -3689,8 +3734,24 @@ class ClosureLightbox extends HTMLElement {
       break;
     case 'delay':
       var ms = parseInt(el.getAttribute('ms') || '0', 10);
-      if (ms > 0) setTimeout(function() { self.close('timeout'); }, ms);
+      // One pending auto-close at most: a new delay replaces the one
+      // before, and close() / disconnect cancel it, so a timer left by an
+      // opening that is over can't close the next one.
+      this._clearDelay();
+      if (ms > 0) {
+        this._delayTimer = setTimeout(function() {
+          self._delayTimer = null;
+          self.close('timeout');
+        }, ms);
+      }
       break;
+    }
+  }
+
+  _clearDelay() {
+    if (this._delayTimer) {
+      clearTimeout(this._delayTimer);
+      this._delayTimer = null;
     }
   }
 
@@ -3712,6 +3773,7 @@ class ClosureLightbox extends HTMLElement {
   }
 
   close(action) {
+    this._clearDelay();
     this._action = action || 'close';
     // Native dialog.close() on an already-closed dialog is a spec no-op (not a
     // throw), but bail anyway so a double-click on Cancel doesn't fire a second

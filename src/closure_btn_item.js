@@ -26,6 +26,7 @@ override.
 | Method | Description |
 |---|---|
 | `getBtnData()` | merged payload `{ ctRole, closureTemplate, sections: { [section]: { …data-* } } }` |
+| `click()`      | activates the item as a click of the user does (submits to its `url`, or dispatches its event) |
 
 ## Example
 
@@ -156,28 +157,38 @@ class ClosureBtnItem extends HTMLElement {
     const slot = document.createElement('slot');
     a.appendChild(slot);
 
-    const url = this.getAttribute('url') || '';
-    if (url) {
-      const self = this;
-      a.addEventListener('click', (e) => {
-        e.preventDefault();
-        if (self.hasAttribute('disabled')) return;
-        // Shared free-mode form; getBtnData() keeps the parent-menu merge.
-        // `target`: the window the answer opens in — its own, else the menu's
-        const menu = self.closest('closure-btn');
-        const target = self.getAttribute('target') || (menu && menu.getAttribute('target')) || '';
-        closureFreeSubmit(self, url, 'post', { target: target });
-      });
-    } else {
-      a.addEventListener('click', (e) => {
-        e.preventDefault();
-        this._dispatch();
-      });
-    }
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      this._activate();
+    });
 
     this.shadowRoot.innerHTML = '';
     this.shadowRoot.appendChild(style);
     this.shadowRoot.appendChild(a);
+  }
+
+  // A click made by program (`el.click()`, the `trigger-click` directive)
+  // lands on the host, but what listens is the anchor inside the shadow
+  // root: pass it on, so it does what a click of the user does. The click
+  // of the anchor still reaches the host and the page, as a real one.
+  click() {
+    const a = this.shadowRoot && this.shadowRoot.querySelector('a');
+    if (a) a.click();
+    else super.click();
+  }
+
+  // The one activation of the item, for the mouse (the click above) and for
+  // the keyboard (Enter in the menu of the parent <closure-btn>): with `url`
+  // it submits there, without it it dispatches the event.
+  _activate() {
+    if (this.hasAttribute('disabled')) return;
+    const url = this.getAttribute('url') || '';
+    if (!url) { this._dispatch(); return; }
+    // Shared free-mode form; getBtnData() keeps the parent-menu merge.
+    // `target`: the window the answer opens in — its own, else the menu's
+    const menu = this.closest('closure-btn');
+    const target = this.getAttribute('target') || (menu && menu.getAttribute('target')) || '';
+    closureFreeSubmit(this, url, 'post', { target: target });
   }
 
   _dispatch() {

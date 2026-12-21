@@ -1744,7 +1744,8 @@ enctype that produces a JSON body via form submit.
 |---|---|
 | `url="…"`                  | static URL |
 | `dyn-url-id="id"`          | element whose value is read at submit time as the URL |
-| `method="POST"`            | HTTP method (default `POST`) |
+| `method="POST"`            | HTTP method (default `POST`). With `GET` (or `HEAD`) in a `fetch*` mode the fields travel in the query string and the request has no body, `fetch-json` included |
+| `preserve`                 | with `GET` in a `fetch*` mode: keep the query the url already has and add the fields to it. Without it the fields replace that query, as in a native GET form |
 | `ct-role="x"`              | only applies when the firing button has this `ct-role` |
 | `switch="<id> == v"`       | guard: only applies when the referenced control has this value (`!=` also supported) |
 | `response-target-id="id"`  | element to receive the response body |
@@ -1944,6 +1945,7 @@ them); button state and form validation stay with the surrounding closure / form
 | Method | Description |
 |---|---|
 | `getBtnData()` | `{ ctRole, closureTemplate, sections: { [section]: { …data-* fields } } }` |
+| `click()`      | activates the button as a click of the user does — its action, or its menu. It is what `<response-item type="trigger-click">` calls |
 
 ## Example
 
@@ -2066,6 +2068,7 @@ override.
 | Method | Description |
 |---|---|
 | `getBtnData()` | merged payload `{ ctRole, closureTemplate, sections: { [section]: { …data-* } } }` |
+| `click()`      | activates the item as a click of the user does (submits to its `url`, or dispatches its event) |
 
 ## Example
 
@@ -2277,7 +2280,7 @@ delay close), `"ok"` (alert/confirm OK), or any custom value passed to
 | `title-html="x"`| replace title (HTML) |
 | `type="open"`   | show the dialog |
 | `type="close"`  | close, with `action` (default `"server"`) |
-| `type="delay"`  | auto-close after `ms` (action `"timeout"`) |
+| `type="delay"`  | auto-close after `ms` (action `"timeout"`). Closing the lightbox before then cancels it, and a new `delay` replaces the pending one |
 
 ## Example
 

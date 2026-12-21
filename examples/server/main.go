@@ -7,7 +7,10 @@
 // /api/soup, that answers a <closure-response> fragment for the
 // `signal-event.html` demo of the execute-template event and directive; and
 // another, /api/kitchen/pick, that answers the posted fields as a plain HTML
-// fragment for the <closure-select> demo of `buttons-actions.html`. And any
+// fragment for the <closure-select> demo of `buttons-actions.html`; and
+// /api/echo, that answers the method, query string and body of any request, for
+// the GET demo of `buttons-actions.html` to show what a <closure-template>
+// sends. And any
 // page of the examples asked with ?pieces is sent in pieces, with a pause
 // before each, for `closure-bind-pieces.html` to see what its targets show while
 // the document is still arriving.
@@ -229,6 +232,23 @@ func kitchenPickHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(b.String()))
 }
 
+// echoHandler answers what it was asked, for any method: the method, the
+// query string as it came, the content type and the body as it came. It is how
+// a page checks by itself what a <closure-template> really sends — a GET with
+// its fields in the query string and no body, a POST with them in the body.
+// The answer is a plain HTML fragment, to go as is into a response-target-id.
+func echoHandler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	io.WriteString(w, "<dl class=\"echo\">"+
+		"<dt>method</dt><dd data-echo=\"method\">"+html.EscapeString(r.Method)+"</dd>"+
+		"<dt>query</dt><dd data-echo=\"query\">"+html.EscapeString(r.URL.RawQuery)+"</dd>"+
+		"<dt>content-type</dt><dd data-echo=\"content-type\">"+html.EscapeString(r.Header.Get("Content-Type"))+"</dd>"+
+		"<dt>body</dt><dd data-echo=\"body\">"+html.EscapeString(string(body))+"</dd>"+
+		"</dl>\n")
+}
+
 func main() {
 	rows := flag.Int("rows", 0, "serve N random rows in memory instead of data/people.json (e.g. -rows 50000)")
 	flag.Parse()
@@ -243,6 +263,7 @@ func main() {
 	mux.HandleFunc("/api/people", peopleHandler)
 	mux.HandleFunc("/api/soup", soupHandler)
 	mux.HandleFunc("/api/kitchen/pick", kitchenPickHandler)
+	mux.HandleFunc("/api/echo", echoHandler)
 	mux.Handle("/", inPieces(root, staticHandler(root)))
 
 	log.Printf("closure-ui examples on http://%s  (serving %s)", addr, root)

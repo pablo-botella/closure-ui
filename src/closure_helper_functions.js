@@ -230,10 +230,22 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
     return;
   }
 
+  closureSubmitHiddenForm(form);
+}
+
+// Submits a hidden form built by the library and drops its node, so it
+// can't orphan in <body> on a download / new-tab action (no navigation).
+// A control of a form shadows the property of the form that has its name:
+// with a field called `submit` (or `remove`), `form.submit` is that field,
+// not the method. So both methods are taken from the prototypes, and the
+// node is dropped even when the submit throws.
+function closureSubmitHiddenForm(form) {
   document.body.appendChild(form);
-  form.submit();
-  form.remove(); // drop the node post-submit so it can't orphan
-                 // in <body> on a download / new-tab action
+  try {
+    HTMLFormElement.prototype.submit.call(form);
+  } finally {
+    Element.prototype.remove.call(form);
+  }
 }
 
 // ---- Row binding: shared by <closure-row-viewer> and the <grid-card> of

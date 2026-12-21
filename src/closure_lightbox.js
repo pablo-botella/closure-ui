@@ -51,7 +51,7 @@ delay close), `"ok"` (alert/confirm OK), or any custom value passed to
 | `title-html="x"`| replace title (HTML) |
 | `type="open"`   | show the dialog |
 | `type="close"`  | close, with `action` (default `"server"`) |
-| `type="delay"`  | auto-close after `ms` (action `"timeout"`) |
+| `type="delay"`  | auto-close after `ms` (action `"timeout"`). Closing the lightbox before then cancels it, and a new `delay` replaces the pending one |
 
 ## Example
 
@@ -219,6 +219,7 @@ class ClosureLightbox extends HTMLElement {
     if (this._closure && this._closure.unsubscribeTag) {
       this._closure.unsubscribeTag('lightbox-response-item', this);
     }
+    this._clearDelay();
   }
 
   onClosureTag(tag, el) {
@@ -247,8 +248,24 @@ class ClosureLightbox extends HTMLElement {
       break;
     case 'delay':
       var ms = parseInt(el.getAttribute('ms') || '0', 10);
-      if (ms > 0) setTimeout(function() { self.close('timeout'); }, ms);
+      // One pending auto-close at most: a new delay replaces the one
+      // before, and close() / disconnect cancel it, so a timer left by an
+      // opening that is over can't close the next one.
+      this._clearDelay();
+      if (ms > 0) {
+        this._delayTimer = setTimeout(function() {
+          self._delayTimer = null;
+          self.close('timeout');
+        }, ms);
+      }
       break;
+    }
+  }
+
+  _clearDelay() {
+    if (this._delayTimer) {
+      clearTimeout(this._delayTimer);
+      this._delayTimer = null;
     }
   }
 
@@ -270,6 +287,7 @@ class ClosureLightbox extends HTMLElement {
   }
 
   close(action) {
+    this._clearDelay();
     this._action = action || 'close';
     // Native dialog.close() on an already-closed dialog is a spec no-op (not a
     // throw), but bail anyway so a double-click on Cancel doesn't fire a second

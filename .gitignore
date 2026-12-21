@@ -1,6 +1,7 @@
 /.claude/
 /.gpt/
 /.issues/
+/.test/
 /release/
 /src/generated/
 *.bak

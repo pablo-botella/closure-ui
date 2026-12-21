@@ -56,6 +56,7 @@ them); button state and form validation stay with the surrounding closure / form
 | Method | Description |
 |---|---|
 | `getBtnData()` | `{ ctRole, closureTemplate, sections: { [section]: { …data-* fields } } }` |
+| `click()`      | activates the button as a click of the user does — its action, or its menu. It is what `<response-item type="trigger-click">` calls |
 
 ## Example
 
@@ -429,7 +430,9 @@ class ClosureBtn extends HTMLElement {
           this._focusItem(items, idx);
         } else if (e.key === 'Enter' && this._focusedItem) {
           e.preventDefault();
-          this._focusedItem._dispatch();
+          // same activation as a click on the item: an item with `url`
+          // submits there, the others dispatch the event
+          this._focusedItem._activate();
           toggle(false);
         }
       };
@@ -490,6 +493,16 @@ class ClosureBtn extends HTMLElement {
       this.shadowRoot.appendChild(style);
       this.shadowRoot.appendChild(a);
     }
+  }
+
+  // A click made by program (`el.click()`, the `trigger-click` directive)
+  // lands on the host, but what listens is the anchor inside the shadow
+  // root: pass it on, so it does what a click of the user does. The click
+  // of the anchor still reaches the host and the page, as a real one.
+  click() {
+    const a = this.shadowRoot && this.shadowRoot.querySelector('a');
+    if (a) a.click();
+    else super.click();
   }
 
   _dispatch() {

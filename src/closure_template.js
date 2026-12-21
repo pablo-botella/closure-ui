@@ -47,7 +47,8 @@ enctype that produces a JSON body via form submit.
 |---|---|
 | `url="…"`                  | static URL |
 | `dyn-url-id="id"`          | element whose value is read at submit time as the URL |
-| `method="POST"`            | HTTP method (default `POST`) |
+| `method="POST"`            | HTTP method (default `POST`). With `GET` (or `HEAD`) in a `fetch*` mode the fields travel in the query string and the request has no body, `fetch-json` included |
+| `preserve`                 | with `GET` in a `fetch*` mode: keep the query the url already has and add the fields to it. Without it the fields replace that query, as in a native GET form |
 | `ct-role="x"`              | only applies when the firing button has this `ct-role` |
 | `switch="<id> == v"`       | guard: only applies when the referenced control has this value (`!=` also supported) |
 | `response-target-id="id"`  | element to receive the response body |
@@ -305,7 +306,18 @@ class ClosureTemplate extends HTMLElement {
       var fetchOpts = { method: method, credentials: 'same-origin' };
       var headers = this._getHeaders();
 
-      if (sendBehavior === 'fetch-json') {
+      if (/^(get|head)$/i.test(method)) {
+        // GET / HEAD carry no body (fetch rejects one): the fields go in the
+        // query string, whatever the send-behavior. As in a native GET form
+        // they replace the query the url already has, unless the
+        // <template-url> says `preserve`; repeated names and the fragment
+        // are kept.
+        var getUrl = new URL(fetchUrl, document.baseURI);
+        var getUrlEl = this._findUrlElement(role);
+        if (!(getUrlEl && getUrlEl.hasAttribute('preserve'))) getUrl.search = '';
+        new FormData(form).forEach(function(v, k) { getUrl.searchParams.append(k, v); });
+        fetchUrl = getUrl.href;
+      } else if (sendBehavior === 'fetch-json') {
         var jsonData = {};
         new FormData(form).forEach(function(v, k) {
           // Preserve repeated names (checkbox groups, <select multiple>):
@@ -339,11 +351,10 @@ class ClosureTemplate extends HTMLElement {
         self._handleFail('no-response', 0, err.message, responseAttrs);
       });
     } else {
-      document.body.appendChild(form);
-      form.submit();
-      form.remove(); // submit is already initiated; drop the node so it
-                     // can't orphan in <body> when the action is a
-                     // download or opens a new tab (no navigation).
+      // shared with closureFreeSubmit: a field may be called `submit`, and
+      // the node is dropped once the submit is initiated, so it can't
+      // orphan in <body> when the action is a download or opens a new tab
+      closureSubmitHiddenForm(form);
     }
   }
 
