@@ -141,11 +141,16 @@ The child applies the filter locally:
 ```
 
 A detail shows nothing and asks for nothing while its master gives it
-nothing: no current row or, with `detail-key`, a row with no value in the
-master field (missing, `null` or empty). It has then no rows and no current
-row, and says so once (`row-select` and `row-focus` with `row: null`). A
-filter it is given meanwhile is kept and applied when the master has a row
-again; `refresh()` does nothing until then.
+nothing: the master is not in the page, it has no current row or, with
+`detail-key`, its row has no value in the master field (missing, `null` or
+empty). It has then no rows and no current row, and says so once
+(`row-select` and `row-focus` with `row: null`). A filter it is given
+meanwhile is kept and applied when the master has a row again; `refresh()`
+does nothing until then.
+
+The master is named by its id, and the detail follows whatever grid has
+that id: one that comes to the page after the detail, or a new one put in
+the place of the first.
 
 ## Selection vs focus
 
@@ -199,6 +204,13 @@ there every answer is other data, also when the record is the same one.
 `row-update`, not `row-focus`. Selecting again the row that has the focus
 emits no `row-focus`.
 
+What a grid says while it is out of the page, nobody in the page hears. So
+a grid that comes back to the page with another current row than the one
+it left with says `row-select` and `row-focus` for it — with `row: null`
+when it comes back with none. One that comes back with the same row says
+nothing, unless the data of that row changed in place meanwhile: then it
+says `row-update`.
+
 `select-on="keydown"` is the special case: the keyboard says `row-select`
 at each row the key moves to, while it is down (and then `row-focus`), and
 nothing when it is released. It is for a page that needs `row-select` for
@@ -249,6 +261,13 @@ there, and there is nowhere left to go. `key-hold` is independent of
 The `row-select` of a page the keyboard asked for comes when the key is
 released, if it is still down when the page is painted; otherwise, when
 the page is painted.
+
+A page with no rows — the server gave none, or they could not be had — has
+no row for a key to move to. There the keys do what the page buttons of
+the footer do: Arrow Up and Page Up ask for the previous page, Arrow Down
+and Page Down for the next one, Ctrl+Home for the first and Ctrl+End for
+the last, where there is such a page; kept down, they follow the rules
+above. So the keyboard can leave a page that failed.
 
 ## Keyboard shortcuts
 
@@ -307,7 +326,8 @@ stands for a double click on a row, which selects that row first.
 
 > **Note:** with no row selected there are no fields for `bind` to read: only
 > the `data-*` are sent, and `mode="event"` carries an empty `row`. In a grid
-> with no rows no `<grid-key>` runs.
+> with no rows no `<grid-key>` runs, by a key or by a double click: the row
+> that shows `<on-no-results>` or an error is not a row.
 
 ## Methods
 
@@ -364,6 +384,9 @@ old one.
     '</closure-data-grid>';
 </script>
 ```
+
+Whatever names the grid by its id goes on with the new one: a
+`<closure-row-viewer>` (`target`), a detail grid (`detail-of`).
 
 A server does the same by sending the new grid as the content of the
 element that holds it (a `<closure-response-section>`, a `set-html`).
@@ -484,9 +507,12 @@ The markup goes inside a `<template>`, so that nothing in it starts working
 before it is copied: a card can then hold any component — a
 `<closure-status-bar>` with its parts, as above — and each copy builds
 itself in its card, with the values of its row. A component is bound before
-it builds itself: it receives the value as its content, which is what a
-display component such as `<status-kv>` reads. A card of plain markup, with
-no components, can also be written directly inside `<grid-card>`.
+it builds itself, so it receives the value where it will read it: a
+`<closure-select>` gets the `<option>` of that value chosen, a
+`<fingerprint-hands>` its `value` attribute, and any other component the
+value as its content, which is what a display component such as
+`<status-kv>` reads. A card of plain markup, with no components, can also
+be written directly inside `<grid-card>`.
 
 Everything else is the grid as always — rows written in the page or asked
 for with a `<query-definition>`, pages, filters, selection, the keyboard,
@@ -804,6 +830,10 @@ class ClosureDataGrid extends HTMLElement {
       if (this._fetchLost) {
         this._fetchLost = false;
         this._reloadPage();
+      } else if (!this._detailOf) {
+        // A detail has just read the row of its master again, and a page
+        // that is asked for again says its row when it comes
+        this._sayWhatChangedOut();
       }
       return;
     }
@@ -825,6 +855,11 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   disconnectedCallback() {
+    // What the grid says from here on, nobody in the page hears: the row it
+    // leaves with is kept, to tell on the way back (_sayWhatChangedOut)
+    this._rowWhenOut = this._curRow || null;
+    this._updatedOut = false;
+    this._readBy = null;
     if (this._onDocClick) document.removeEventListener('click', this._onDocClick);
     if (this._onDocKeydown) document.removeEventListener('keydown', this._onDocKeydown);
     if (this._onDocKeyup) document.removeEventListener('keyup', this._onDocKeyup);
@@ -833,13 +868,11 @@ class ClosureDataGrid extends HTMLElement {
     this._navKey = '';
     if (this._onWinResize) window.removeEventListener('resize', this._onWinResize);
     if (this._onScrollClosePanels) window.removeEventListener('scroll', this._onScrollClosePanels, { capture: true });
-    if (this._masterEl && this._onMasterEvent) {
-      this._masterEl.removeEventListener(this._detailEvent, this._onMasterEvent);
-      if (this._onMasterUpdate) this._masterEl.removeEventListener('row-update', this._onMasterUpdate);
-      this._masterEl = null;
+    if (this._masterDetailBound) {
+      document.removeEventListener(this._detailEvent, this._onMasterEvent, true);
+      document.removeEventListener('row-update', this._onMasterUpdate, true);
       this._masterDetailBound = false;
     }
-    if (this._masterDetailRetry) { cancelAnimationFrame(this._masterDetailRetry); this._masterDetailRetry = 0; }
     this._stopWatchingReturn();
     if (this._fillObserverRetry) { cancelAnimationFrame(this._fillObserverRetry); this._fillObserverRetry = 0; }
     if (this._autoFitResizeObserver) { this._autoFitResizeObserver.disconnect(); this._autoFitResizeObserver = null; }
@@ -1123,6 +1156,11 @@ class ClosureDataGrid extends HTMLElement {
       var fetchUrl = url;
     }
 
+    // A reload in place (_reloadPage) keeps the page and the position. The
+    // place goes with the request it was kept for: if that one fails, or
+    // another one takes its turn, nothing of it is left for a later load
+    const keep = this._keepPlace;
+    this._keepPlace = null;
     const seq = this._fetchSeq = (this._fetchSeq || 0) + 1;
     fetch(fetchUrl, fetchOpts)
       .then(r => this._readQueryResponse(r))
@@ -1135,9 +1173,6 @@ class ClosureDataGrid extends HTMLElement {
         this._gotoId = null; // one-shot: don't resend on later requests
         this._allRows = resp.data || [];
         this._applyFilters();
-        // A reload in place (_reloadPage) keeps the page and the position
-        const keep = this._keepPlace;
-        this._keepPlace = null;
         this._currentPage = keep ? Math.min(keep.page, this.totalPages) : 1;
         this._selectedIdx = 0;
         this._selectedAbs = (this._currentPage - 1) * this.pageSize;
@@ -1494,6 +1529,14 @@ class ClosureDataGrid extends HTMLElement {
   _rowEls() { return Array.from(this._tbody.children); }
 
   // ---
+  // The row that says there are no rows, or that they could not be had: it
+  // is not a row of data
+  _isPlaceholder(rowEl) {
+    const cell = rowEl && rowEl.firstElementChild;
+    return !!cell && cell.classList.contains('dg-no-results');
+  }
+
+  // ---
   // The row on screen that holds `target` (where an event came from)
   _rowElOf(target) {
     let el = target && target.nodeType === 1 ? target : (target ? target.parentElement : null);
@@ -1645,35 +1688,46 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
+  // A detail follows its master by the id, not by the element: the master
+  // may come to the page after the detail, and be replaced by another grid
+  // with the same id. So the detail listens on the document — in the capture
+  // phase, where a listener of the page that stops the event on its way up
+  // does not leave it blind — and attends the events of the element that has
+  // that id. It listens while it is in the page.
   _setupMasterDetail() {
-    if (!this._detailOf || this._masterDetailBound) return;
-    const master = document.getElementById(this._detailOf);
-    if (!master) {
-      if (!this._masterDetailRetry) {
-        this._masterDetailRetry = requestAnimationFrame(() => {
-          this._masterDetailRetry = 0;
-          this._setupMasterDetail();
-        });
-      }
-      return;
-    }
+    if (!this._detailOf || this._masterDetailBound || !this.isConnected) return;
     this._masterDetailBound = true;
-    this._masterEl = master;
     if (!this._onMasterEvent) {
-      this._onMasterEvent = e => this._refreshFromMaster(e.detail ? e.detail.row : null);
-    }
-    master.addEventListener(this._detailEvent, this._onMasterEvent);
-    if (!this._onMasterUpdate) {
+      // Not what a master tells again on its way back to the page to a
+      // detail that has read it since it left (_sayWhatChangedOut)
+      const fromMaster = e => !!e.target && e.target !== this && e.target.id === this._detailOf &&
+        !(e.target._tellingBack && e.target._readBy && e.target._readBy.has(this));
+      this._onMasterEvent = e => {
+        if (fromMaster(e)) this._refreshFromMaster(e.detail ? e.detail.row : null);
+      };
       // The row of the master was refreshed in place: read it again, staying
       // on the position the user is on
       this._onMasterUpdate = e => {
-        if (!e.detail || !this._masterRow || e.detail.row !== this._masterRow) return;
+        if (!fromMaster(e) || !e.detail || !this._masterRow || e.detail.row !== this._masterRow) return;
         if (this._selectedIdx >= 0) this._pendingFocusIdx = this._selectedIdx;
         this._refreshFromMaster(this._masterRow);
       };
     }
-    master.addEventListener('row-update', this._onMasterUpdate);
-    this._refreshFromMaster(master.selectedRow || null);
+    document.addEventListener(this._detailEvent, this._onMasterEvent, true);
+    document.addEventListener('row-update', this._onMasterUpdate, true);
+    // The row the master has now. A master that is not in the page gives
+    // none: when it comes, its first paint says its row.
+    const master = this._masterGrid();
+    this._refreshFromMaster((master && master.selectedRow) || null);
+    // The master knows who has read it since it left the page, if it did
+    if (master) (master._readBy || (master._readBy = new WeakSet())).add(this);
+  }
+
+  // ---
+  // The grid named by `detail-of`, looked for each time it is needed
+  _masterGrid() {
+    const master = this._detailOf ? document.getElementById(this._detailOf) : null;
+    return master !== this ? master : null;
   }
 
   // ---
@@ -1682,6 +1736,9 @@ class ClosureDataGrid extends HTMLElement {
   // detail is filtered by a key, a row with no value in that field.
   _refreshFromMaster(row) {
     this._masterRow = row || null;
+    // What the master says now is what the detail shows: an answer that was
+    // lost while the detail was out of the page is not asked for again
+    this._fetchLost = false;
     const byKey = !!this._detailKey && !this._detailRows;
     let masterValue;
     if (this._masterRow && byKey) {
@@ -1990,6 +2047,28 @@ class ClosureDataGrid extends HTMLElement {
     if (repeat && this._isDynamic &&
         ((this.getAttribute('key-hold') || '').toLowerCase() !== 'page' || this._fetching)) return;
     this._goPage(dir, true);
+  }
+
+  // ---
+  // A key with no rows of data on screen: none at all, or the row that says
+  // so, or that they could not be had. The keys that move through the rows
+  // do there what the page buttons of the footer do — they ask for a page,
+  // where there is one to go to — so the keyboard can leave a page that
+  // failed. A key kept down follows the rules of always (_keyPage).
+  _keyNoRows(e) {
+    if (!this._pagination) return;
+    const k = e.key;
+    const dir = k === 'ArrowUp' || k === 'PageUp' ? -1
+      : k === 'ArrowDown' || k === 'PageDown' ? +1
+      : !e.ctrlKey ? 0 : k === 'Home' ? 'first' : k === 'End' ? 'last' : 0;
+    if (!dir) return;
+    const tp = this.totalPages;
+    const page = dir === 'first' ? 1 : dir === 'last' ? tp : this._currentPage + dir;
+    if (page < 1 || page > tp || page === this._currentPage) return;
+    e.preventDefault();
+    this._bodyTable.classList.add('kb-nav');
+    this._navKey = k;
+    this._keyPage(dir, e.repeat);
   }
 
   // ---
@@ -2339,7 +2418,7 @@ class ClosureDataGrid extends HTMLElement {
     // backing row, so row-select would fire with row: undefined and break
     // consumers (e.g. <closure-row-viewer> reading row.id). Guarding here (not
     // just the click handler) also covers the keyboard / programmatic paths.
-    if (rows[idx] && rows[idx].querySelector('.dg-no-results')) return;
+    if (this._isPlaceholder(rows[idx])) return;
     rows.forEach(r => r.classList.remove('focused'));
     if (rows[idx]) {
       rows[idx].classList.add('focused');
@@ -2568,6 +2647,35 @@ class ClosureDataGrid extends HTMLElement {
         }
       }
     }
+  }
+
+  // ---
+  // A grid that comes back to the page tells what changed while it was out
+  // of it, where nobody of the page could hear it. With another current row
+  // than the one it left with, it says it as any selection is said —
+  // row-select and row-focus, with no row when it has none. With the same
+  // row, whose data changed in place meanwhile (updateRow, refreshRow), a
+  // row-update. A grid that comes back as it left says nothing.
+  _sayWhatChangedOut() {
+    const row = this._curRow || null;
+    const updated = this._updatedOut;
+    this._updatedOut = false;
+    // _tellingBack: this is no news for a detail that came back to the page
+    // in one go with this grid, before it, and has read it by itself
+    // (_readBy, see _setupMasterDetail)
+    this._tellingBack = true;
+    if (row !== this._rowWhenOut) {
+      if (!row) {
+        this._dispatchEmptySelection();
+      } else {
+        // For the page it is another row: with none told, _selectRow says both
+        this._curRow = null;
+        this._selectRow(this._selectedIdx);
+      }
+    } else if (row && updated) {
+      this._announceRowUpdate(row, this._selectedAbs);
+    }
+    this._tellingBack = false;
   }
 
   // ---
@@ -2826,7 +2934,9 @@ class ClosureDataGrid extends HTMLElement {
         if (card && this.contains(card)) return;
       }
       const rows = this._rowEls();
-      if (!rows.length) return;
+      // No rows of data: no shortcut has a row to act on, and no key a row
+      // to move to
+      if (!rows.length || this._isPlaceholder(rows[0])) { this._keyNoRows(e); return; }
       const lastIdx = rows.length - 1;
 
       // Check grid-key bindings first
@@ -2939,7 +3049,7 @@ class ClosureDataGrid extends HTMLElement {
     // Double click
     this._tbody.addEventListener('dblclick', e => {
       const row = this._rowElOf(e.target);
-      if (!row) return;
+      if (!row || this._isPlaceholder(row)) return;
       // The two clicks of a double click already chose the row: it is not
       // chosen a third time. A dblclick alone on another row selects it.
       const idx = this._rowEls().indexOf(row);
@@ -3090,7 +3200,7 @@ class ClosureDataGrid extends HTMLElement {
   _repaintRow(i) {
     const row = this._isDynamic ? this._rows[i] : this._rows[(this._currentPage - 1) * this.pageSize + i];
     const oldTr = this._rowEls()[i];
-    if (!row || !oldTr || oldTr.querySelector('.dg-no-results')) return;
+    if (!row || !oldTr || this._isPlaceholder(oldTr)) return;
     const tr = this._createRow(row, i);
     if (oldTr.classList.contains('focused')) tr.classList.add('focused');
     if (this._isCard) {
@@ -3108,6 +3218,8 @@ class ClosureDataGrid extends HTMLElement {
   // data changed in place: the object is the same one, so they cannot notice
   // by themselves. index is absolute, as in row-select.
   _announceRowUpdate(row, index) {
+    // Out of the page nobody hears it: the grid says it when it comes back
+    if (!this.isConnected && row === this._curRow) this._updatedOut = true;
     this.dispatchEvent(new CustomEvent('row-update', { detail: { row, index }, bubbles: true }));
   }
 
@@ -3206,8 +3318,9 @@ class ClosureDataGrid extends HTMLElement {
   expectReturn(mode, row) {
     // Rows bundled in the row of a master cannot be asked for alone: the row
     // of the master is the unit that comes from the server
-    if (this._detailOf && this._detailRows && this._masterEl && typeof this._masterEl.expectReturn === 'function') {
-      this._masterEl.expectReturn(mode, this._masterRow);
+    const master = this._detailRows ? this._masterGrid() : null;
+    if (master && typeof master.expectReturn === 'function') {
+      master.expectReturn(mode, this._masterRow);
       return;
     }
     row = row || this.selectedRow;

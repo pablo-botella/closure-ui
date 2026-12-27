@@ -121,7 +121,11 @@ while the page is still arriving.
 > **Note:** a write is skipped when the target already holds what the
 > binding last wrote, so binding again costs nothing and leaves alone a
 > control the user has edited since. Several bindings on the same target
-> are applied in document order: the last one wins.
+> write in document order when they bind together — as the page loads, or
+> on an event they all watch — so the last one wins. A control (`<input>`,
+> `<textarea>`, `<select>`) is the exception after its first write: there a
+> binding writes again only when its own value has changed, so the control
+> shows the value that changed last, whichever binding it comes from.
 
 > **Note — why an event.** Browser storage does not notify the window that
 > changes it, so a binding cannot follow a key by itself: `watch-event` names

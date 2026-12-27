@@ -159,7 +159,8 @@ the same way: `bind`, `bind-show`, `bind-hide`, `bind-keep-space`,
 
 `root` is an element or a `DocumentFragment`; it need not be in the page.
 `opts.keepSpace` hides every `bind-show` / `bind-hide` with `visibility`
-instead of `display`. A field the row lacks, or `null`, is the empty text.
+instead of `display`. A field the row lacks, or `null`, is the empty text;
+with `row` itself `null` — no row — every field is.
 `opts.parents` lists the rows above `row`, nearest first: they are what a
 field name written `..field` reads. The rows of a `bind-rows` list get
 theirs without being asked — the row that holds the list.
@@ -293,8 +294,10 @@ function closureRowMatches(row, cond, parents) {
 // own bind-keep-space): hidden with `visibility`, so it keeps its place
 function closureBindVisible(el, isVisible, keepSpace) {
   if (isVisible) {
+    // As visible as what holds it, and no more: `visible` would show it
+    // inside a block that is hidden keeping its place
     el.style.display = '';
-    el.style.visibility = 'visible';
+    el.style.visibility = '';
   } else if (keepSpace || el.hasAttribute('bind-keep-space')) {
     el.style.display = '';
     el.style.visibility = 'hidden';
@@ -378,6 +381,21 @@ function closureBindWrite(el, val) {
     el.value = val;
     return;
   }
+  // A component that has not built itself yet — in the copy of a card, in a
+  // viewer written before its children start — has no `.value` to take: it
+  // is given the value where it will read it when it builds itself
+  if (tag === 'CLOSURE-SELECT') {
+    // Its <option>s are its content: the one with that value is chosen
+    Array.prototype.forEach.call(el.querySelectorAll('option'), function(o) {
+      if (o.value === val) o.setAttribute('selected', '');
+      else o.removeAttribute('selected');
+    });
+    return;
+  }
+  if (tag === 'FINGERPRINT-HANDS') {
+    el.setAttribute('value', val);
+    return;
+  }
   var crlf = el.getAttribute('bind-crlf');
   if (crlf && val.indexOf('\n') >= 0) {
     // val is row data — escape it so only the author-provided
@@ -445,23 +463,22 @@ function closureBindRow(root, row, opts) {
     var val = closureRowText(row, bind, parents);
     var mapId = el.getAttribute('map-data-id');
     if (mapId) {
+      // What the map gives for the value — with no row there is no value
+      // to look up — written as any other: the element may be a component
       var map = document.getElementById(mapId);
-      var resolved = map ? map.resolve(val) : null;
+      var resolved = map && row ? map.resolve(val) : null;
+      var display = '';
       if (resolved) {
         var show = el.getAttribute('map-show') || '';
-        var display = '';
         if (show === 'icon') display = resolved.icon || '';
         else if (show === 'label') display = resolved.label || '';
         else {
           if (resolved.icon) display += resolved.icon;
           if (resolved.label) display += (display ? ' ' : '') + resolved.label;
         }
-        el.textContent = display || val;
-        el.style.color = resolved.color || '';
-      } else {
-        el.textContent = val;
-        el.style.color = '';
       }
+      closureBindWrite(el, display || val);
+      el.style.color = (resolved && resolved.color) || '';
     } else {
       closureBindWrite(el, val);
     }

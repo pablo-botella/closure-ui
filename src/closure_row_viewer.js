@@ -8,6 +8,10 @@ before the `row-select` that comes when the key is released — and to
 `row-update` (the data of the row on show changed in place); while no
 row is selected it hides every bound child.
 
+The grid is named by its id, and the viewer follows whatever grid has that
+id: one that comes to the page after the viewer, or a new one put in the
+place of the first.
+
 ## Attributes
 
 | Attribute | Description |
@@ -183,6 +187,9 @@ empty, or without tooltip, instead of showing the bare words of the format.
 > (so layout is preserved) when no row is selected. Elements with
 > `[bind-show]` or `[bind-hide]` are hidden via `display: none`, unless
 > the child has `bind-keep-space` or the viewer has `keep-space`.
+> Nothing of the row that was on show is kept: every bound field is
+> written empty, as for a row that lacks it — the `<input>` of a form in
+> the viewer does not go on sending the value of that row.
 
 > **Note:** `<input>`, `<textarea>`, `<select>` and custom components
 > exposing a `.value` property receive the value via that property. This
@@ -211,6 +218,8 @@ empty, or without tooltip, instead of showing the bare words of the format.
 
 class ClosureRowViewer extends HTMLElement {
   static _styleId = 'closure-row-viewer-default-style';
+  // What the grid says, and the viewer listens to
+  static _events = ['row-select', 'row-focus', 'row-update'];
   static _style = [
     'closure-row-viewer { display: contents; visibility: hidden; }',
     'closure-row-viewer .rv-content { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }',
@@ -219,10 +228,11 @@ class ClosureRowViewer extends HTMLElement {
 
   connectedCallback() {
     if (this._initialized) {
-      // Reconnect: re-attach the grid listeners removed on disconnect
-      // and re-sync with whatever was selected while we were detached
-      this._attachGridListeners();
-      if (this._grid) this._setRow(this._grid.selectedRow || null);
+      // Back in the page: listen again, and take the row the grid has now
+      if (this._onGridEvent) {
+        this._listen();
+        this._takeRow();
+      }
       return;
     }
     this._initialized = true;
@@ -243,24 +253,54 @@ class ClosureRowViewer extends HTMLElement {
   }
 
   disconnectedCallback() {
-    if (this._grid && this._onRowSelect) {
-      this._grid.removeEventListener('row-select', this._onRowSelect);
-      this._grid.removeEventListener('row-focus', this._onRowFocus);
-      this._grid.removeEventListener('row-update', this._onRowUpdate);
-    }
+    if (!this._listening) return;
+    this._listening = false;
+    ClosureRowViewer._events.forEach(n => document.removeEventListener(n, this._onGridEvent, true));
   }
 
-  _attachGridListeners() {
-    if (!this._grid || !this._onRowSelect) return;
-    this._grid.addEventListener('row-select', this._onRowSelect);
-    this._grid.addEventListener('row-focus', this._onRowFocus);
-    this._grid.addEventListener('row-update', this._onRowUpdate);
+  // ---
+  // The viewer follows its grid by the id, not by the element: the grid may
+  // come to the page after the viewer, and be replaced by another one with
+  // the same id. So it listens on the document — in the capture phase, where
+  // a listener of the page that stops the event on its way up does not leave
+  // it blind — and attends the events of the element that has that id.
+  _listen() {
+    if (this._listening) return;
+    this._listening = true;
+    ClosureRowViewer._events.forEach(n => document.addEventListener(n, this._onGridEvent, true));
+  }
+
+  // ---
+  // The grid named by `target`, looked for each time it is needed
+  _gridEl() {
+    const id = this.getAttribute('target');
+    return id ? document.getElementById(id) : null;
+  }
+
+  // ---
+  // The row the grid has now. A grid that is not in the page has none: when
+  // it comes, its first paint says its row.
+  _takeRow() {
+    const grid = this._gridEl();
+    this._setRow((grid && grid.selectedRow) || null);
   }
 
   _init() {
     // Save original children as template
     this._template = this.innerHTML;
-    this._bindTarget();
+    this._onGridEvent = e => {
+      const id = this.getAttribute('target');
+      if (!id || !e.target || e.target.id !== id) return;
+      const row = (e.detail && e.detail.row) || null;
+      // row-update: the data of the row on show changed in place (same
+      // object): paint it again
+      if (e.type !== 'row-update') this._setRow(row);
+      else if (row && row === this._row) this._scheduleUpdate();
+    };
+    if (this.isConnected) {
+      this._listen();
+      this._takeRow();
+    }
     this._watchActions();
     this._scheduleUpdate();
   }
@@ -283,44 +323,33 @@ class ClosureRowViewer extends HTMLElement {
 
   // ---
   _expectReturn(el) {
-    if (!this._row || !this._grid || typeof this._grid.expectReturn !== 'function') return;
-    this._grid.expectReturn(el.getAttribute('return-refresh') === 'all' ? 'all' : 'row', this._row);
-  }
-
-  _bindTarget() {
-    const targetId = this.getAttribute('target');
-    if (!targetId) return;
-    const grid = document.getElementById(targetId);
-    if (!grid) return;
-    this._grid = grid;
-
-    this._onRowSelect = e => this._setRow(e.detail.row || null);
-    this._onRowFocus = e => this._setRow(e.detail.row || null);
-    // The data of the row on show changed in place (same object): paint it again
-    this._onRowUpdate = e => { if (e.detail && e.detail.row === this._row) this._scheduleUpdate(); };
-    this._attachGridListeners();
-
-    // Sync with current selection if grid already has one
-    if (grid.selectedRow) {
-      this._setRow(grid.selectedRow);
-    }
+    const grid = this._gridEl();
+    if (!this._row || !grid || typeof grid.expectReturn !== 'function') return;
+    grid.expectReturn(el.getAttribute('return-refresh') === 'all' ? 'all' : 'row', this._row);
   }
 
   _update() {
     this.style.visibility = 'visible';
     const keepSpace = this.hasAttribute('keep-space');
     // Only the elements of the row on show: what a bind-rows list holds is
-    // the markup of its own rows, and is written when the list is
+    // the markup of its own rows, and is written when the list is. With a
+    // row they are as visible as what holds them, and no more: inside a
+    // block that is hidden they stay hidden
     closureBindOwn(this, '[bind]').concat(closureBindNamed(this)).forEach(el => {
-      el.style.visibility = this._row ? 'visible' : 'hidden';
+      el.style.visibility = this._row ? '' : 'hidden';
     });
     if (!this._row) {
+      // Nothing of the row that was on show is left in the bound fields: a
+      // field of a form would go on sending its value. A viewer that has
+      // shown no row yet has nothing to take away: its markup stays as written
+      if (this._shown) closureBindRow(this, null, { keepSpace });
+      else closureBindLists(this, null); // no row: its lists have no rows
       closureBindOwn(this, '[bind-show], [bind-hide]').forEach(el => closureBindVisible(el, false, keepSpace));
-      closureBindLists(this, null); // no row: its lists have no rows
       return;
     }
     // The fields of the row, written by the shared binding (the same one
     // paints the cards of a grid)
+    this._shown = true;
     closureBindRow(this, this._row, { keepSpace });
   }
 

@@ -182,7 +182,8 @@ the same way: `bind`, `bind-show`, `bind-hide`, `bind-keep-space`,
 
 `root` is an element or a `DocumentFragment`; it need not be in the page.
 `opts.keepSpace` hides every `bind-show` / `bind-hide` with `visibility`
-instead of `display`. A field the row lacks, or `null`, is the empty text.
+instead of `display`. A field the row lacks, or `null`, is the empty text;
+with `row` itself `null` — no row — every field is.
 `opts.parents` lists the rows above `row`, nearest first: they are what a
 field name written `..field` reads. The rows of a `bind-rows` list get
 theirs without being asked — the row that holds the list.
@@ -488,7 +489,11 @@ while the page is still arriving.
 > **Note:** a write is skipped when the target already holds what the
 > binding last wrote, so binding again costs nothing and leaves alone a
 > control the user has edited since. Several bindings on the same target
-> are applied in document order: the last one wins.
+> write in document order when they bind together — as the page loads, or
+> on an event they all watch — so the last one wins. A control (`<input>`,
+> `<textarea>`, `<select>`) is the exception after its first write: there a
+> binding writes again only when its own value has changed, so the control
+> shows the value that changed last, whichever binding it comes from.
 
 > **Note — why an event.** Browser storage does not notify the window that
 > changes it, so a binding cannot follow a key by itself: `watch-event` names
@@ -3210,11 +3215,16 @@ The child applies the filter locally:
 ```
 
 A detail shows nothing and asks for nothing while its master gives it
-nothing: no current row or, with `detail-key`, a row with no value in the
-master field (missing, `null` or empty). It has then no rows and no current
-row, and says so once (`row-select` and `row-focus` with `row: null`). A
-filter it is given meanwhile is kept and applied when the master has a row
-again; `refresh()` does nothing until then.
+nothing: the master is not in the page, it has no current row or, with
+`detail-key`, its row has no value in the master field (missing, `null` or
+empty). It has then no rows and no current row, and says so once
+(`row-select` and `row-focus` with `row: null`). A filter it is given
+meanwhile is kept and applied when the master has a row again; `refresh()`
+does nothing until then.
+
+The master is named by its id, and the detail follows whatever grid has
+that id: one that comes to the page after the detail, or a new one put in
+the place of the first.
 
 ## Selection vs focus
 
@@ -3268,6 +3278,13 @@ there every answer is other data, also when the record is the same one.
 `row-update`, not `row-focus`. Selecting again the row that has the focus
 emits no `row-focus`.
 
+What a grid says while it is out of the page, nobody in the page hears. So
+a grid that comes back to the page with another current row than the one
+it left with says `row-select` and `row-focus` for it — with `row: null`
+when it comes back with none. One that comes back with the same row says
+nothing, unless the data of that row changed in place meanwhile: then it
+says `row-update`.
+
 `select-on="keydown"` is the special case: the keyboard says `row-select`
 at each row the key moves to, while it is down (and then `row-focus`), and
 nothing when it is released. It is for a page that needs `row-select` for
@@ -3318,6 +3335,13 @@ there, and there is nowhere left to go. `key-hold` is independent of
 The `row-select` of a page the keyboard asked for comes when the key is
 released, if it is still down when the page is painted; otherwise, when
 the page is painted.
+
+A page with no rows — the server gave none, or they could not be had — has
+no row for a key to move to. There the keys do what the page buttons of
+the footer do: Arrow Up and Page Up ask for the previous page, Arrow Down
+and Page Down for the next one, Ctrl+Home for the first and Ctrl+End for
+the last, where there is such a page; kept down, they follow the rules
+above. So the keyboard can leave a page that failed.
 
 ## Keyboard shortcuts
 
@@ -3376,7 +3400,8 @@ stands for a double click on a row, which selects that row first.
 
 > **Note:** with no row selected there are no fields for `bind` to read: only
 > the `data-*` are sent, and `mode="event"` carries an empty `row`. In a grid
-> with no rows no `<grid-key>` runs.
+> with no rows no `<grid-key>` runs, by a key or by a double click: the row
+> that shows `<on-no-results>` or an error is not a row.
 
 ## Methods
 
@@ -3433,6 +3458,9 @@ old one.
     '</closure-data-grid>';
 </script>
 ```
+
+Whatever names the grid by its id goes on with the new one: a
+`<closure-row-viewer>` (`target`), a detail grid (`detail-of`).
 
 A server does the same by sending the new grid as the content of the
 element that holds it (a `<closure-response-section>`, a `set-html`).
@@ -3553,9 +3581,12 @@ The markup goes inside a `<template>`, so that nothing in it starts working
 before it is copied: a card can then hold any component — a
 `<closure-status-bar>` with its parts, as above — and each copy builds
 itself in its card, with the values of its row. A component is bound before
-it builds itself: it receives the value as its content, which is what a
-display component such as `<status-kv>` reads. A card of plain markup, with
-no components, can also be written directly inside `<grid-card>`.
+it builds itself, so it receives the value where it will read it: a
+`<closure-select>` gets the `<option>` of that value chosen, a
+`<fingerprint-hands>` its `value` attribute, and any other component the
+value as its content, which is what a display component such as
+`<status-kv>` reads. A card of plain markup, with no components, can also
+be written directly inside `<grid-card>`.
 
 Everything else is the grid as always — rows written in the page or asked
 for with a `<query-definition>`, pages, filters, selection, the keyboard,
@@ -3879,6 +3910,10 @@ before the `row-select` that comes when the key is released — and to
 `row-update` (the data of the row on show changed in place); while no
 row is selected it hides every bound child.
 
+The grid is named by its id, and the viewer follows whatever grid has that
+id: one that comes to the page after the viewer, or a new one put in the
+place of the first.
+
 ## Attributes
 
 | Attribute | Description |
@@ -4054,6 +4089,9 @@ empty, or without tooltip, instead of showing the bare words of the format.
 > (so layout is preserved) when no row is selected. Elements with
 > `[bind-show]` or `[bind-hide]` are hidden via `display: none`, unless
 > the child has `bind-keep-space` or the viewer has `keep-space`.
+> Nothing of the row that was on show is kept: every bound field is
+> written empty, as for a row that lacks it — the `<input>` of a form in
+> the viewer does not go on sending the value of that row.
 
 > **Note:** `<input>`, `<textarea>`, `<select>` and custom components
 > exposing a `.value` property receive the value via that property. This
