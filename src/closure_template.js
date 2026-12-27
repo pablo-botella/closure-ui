@@ -24,8 +24,12 @@ native `<form enctype="multipart/form-data">` outside the closure flow.
 |---|---|
 | `name="x"`                | template identity (matched by `closure-btn`'s `closure-template` attr) |
 | `send-behavior="x"`       | `submit` (default) \| `submit-xform` \| `fetch` \| `fetch-json` \| `fetch-xform` |
-| `parse="closure-response"`| pipe responses through `ClosureResponse` |
-| `delegate-response`       | hand the response to the surrounding container (e.g. `<closure-lightbox>`) instead of writing it inline |
+| `parse="closure-response"`| pipe a successful response through `ClosureResponse`: the directives and sections of its `<closure-response>` are run |
+| `delegate-response`       | the template does not interpret the response: it goes as it came to the lightbox or target of `response-*`, which interpret it themselves |
+
+`parse` and `delegate-response` can also be written on a `<template-response>`
+child (`<template-response parse="closure-response">`): either place counts.
+With both, `delegate-response` wins.
 
 `submit-json` is intentionally **not** supported — there is no browser
 enctype that produces a JSON body via form submit.
@@ -50,7 +54,7 @@ enctype that produces a JSON body via form submit.
 | `method="POST"`            | HTTP method (default `POST`). With `GET` (or `HEAD`) in a `fetch*` mode the fields travel in the query string and the request has no body, `fetch-json` included |
 | `preserve`                 | with `GET` in a `fetch*` mode: keep the query the url already has and add the fields to it. Without it the fields replace that query, as in a native GET form |
 | `ct-role="x"`              | only applies when the firing button has this `ct-role` |
-| `switch="<id> == v"`       | guard: only applies when the referenced control has this value (`!=` also supported) |
+| `ct-switch-id="id"` `ct-switch-value="v"` | guard: only applies while the control with that id has the value `v` — see *Guards* |
 | `response-target-id="id"`  | element to receive the response body |
 | `response-target-ok-id`    | overrides `response-target-id` on success |
 | `response-target-fail-id`  | overrides `response-target-id` on failure |
@@ -59,35 +63,112 @@ enctype that produces a JSON body via form submit.
 | `response-lightbox-fail-id`| overrides on failure |
 | `send-behavior="x"`        | per-role override of the template-level send-behavior |
 
-URL resolution order: per-role `<template-url>` (dyn first, then static)
-→ default `<template-url>` (dyn first, then static) → current page URL.
+The `<template-url>` used is the one with the `ct-role` of the button;
+when there is none, the one with no `ct-role`. In the one chosen
+`dyn-url-id` comes first, then `url`; with neither, the current page URL.
 
 ### `<template-section>` — data packaging
 
+A `<template-section>` says which forms are packaged, and how. A form says
+its section with `<form closure section="x">`; one without `section` is in
+the section with no name.
+
 | Attribute | Description |
 |---|---|
-| `from-form="formName"` | name of the source form (matched against `<form name="…">`) |
-| `name="x"`             | section key applied to fields when packaging |
-| `mode="flat\|prefix\|json\|json-multi"` | how to flatten the section into the outgoing form |
-| `prefix="x"`           | override the section name as the prefix (only with `mode="prefix"`) |
-| `no-prefix`            | flatten without any prefix |
-| `separator="x"`        | character between prefix and field (default `_`) |
-| `switch="<id> == v"`   | guard (same syntax as `<template-url>`) |
+| `section="x"`          | the section it packages. `section="*"`: every section that no other `<template-section>` names. Without the attribute: all of them |
+| `standalone-inputs`    | every field travels as a field of its own, named `section_field` (the bare name of the field, in the section with no name) |
+| `name="x"`             | without `standalone-inputs`: the whole section travels in **one** field of this name, as a JSON object (`{"section_field":"value"}`) |
+| `no-prefix`            | the names (or the keys of the JSON) go without the `section_` in front |
+| `prefix-separator="x"` | what goes between the section and the field (default `_`) |
+| `ct-role="x"`          | only for the button with this `ct-role`; `ct-role="*"`, for every button — see *Roles in sections and fields* |
+| `ct-switch-id="id"` `ct-switch-value="v"` | guard — see *Guards* |
+
+```html
+<target-closure group-behavior="combine-sections">
+  <closure-template name="save" send-behavior="fetch">
+    <template-url url="/recipes/save"></template-url>
+    <template-section section="recipe" standalone-inputs></template-section>
+    <template-section section="notes" name="notes_json"></template-section>
+  </closure-template>
+
+  <form closure section="recipe"><input name="title" value="Tomato soup"></form>
+  <form closure section="notes"><input name="salt" value="low"></form>
+
+  <closure-btn>Save</closure-btn>
+</target-closure>
+```
+
+The request carries `recipe_title=Tomato soup` and
+`notes_json={"notes_salt":"low"}`.
+
+The `data-*` of the button are packaged with the forms: they are fields of
+the section its `section` attribute names, or of the section with no name.
+So a `data-op` of a button with no `section` is sent by a
+`<template-section>` with no `section`, or with `section="*"`, and is
+**not** sent when every `<template-section>` names a section. A template
+with no `<template-section>` at all sends them as they are.
 
 ### `<template-field>` — extra hidden fields
 
 | Attribute | Description |
 |---|---|
 | `name="x"`           | hidden input name |
-| `value="x"`          | static value |
-| `dyn-value-id="id"`  | read value from another element at submit time |
+| `value="x"`          | its value |
 | `enable-macro="ss,ls"` | expand the storage macros of `value` when the field is packaged: `<ss:key>` (sessionStorage), `<ls:key>` (localStorage); each source enabled by its token (shared `closureExpandMacros`, the same as `<signal-event>`). A macro that cannot be expanded does not stop the request and does not drop the field: the field **is sent with its `value` as written**, whole, the macros not replaced (`sid=<ss:sid>`), so the server receives the text of the macro and sees that it was not resolved. A key missing from the storage says so with a `console.warn`; a storage the browser blocks, with a `console.error` |
-| `switch="<id> == v"` | guard |
+| `ct-role="x"`        | only for the button with this `ct-role`; `ct-role="*"`, for every button — see *Roles in sections and fields* |
+| `ct-switch-id="id"` `ct-switch-value="v"` | guard — see *Guards* |
+
+### Roles in sections and fields
+
+`<template-section>` and `<template-field>` follow one rule, each kind on
+its own: when one of them carries the `ct-role` of the button, those with
+**no** `ct-role` are not used. `ct-role="*"` is used always.
+
+```html
+<template-field name="origin" value="kitchen"></template-field>
+<template-field name="mode"   value="draft" ct-role="save"></template-field>
+<template-field name="sid"    value="soup-42" ct-role="*"></template-field>
+```
+
+A button with `ct-role="save"` sends `sid` and `mode`, and **not**
+`origin`: there is a field with its role, so the fields with no role are
+left out. Any other button sends `sid` and `origin`. A field that every
+button must send takes `ct-role="*"`.
+
+### Guards
+
+`<template-url>`, `<template-section>` and `<template-field>` take a
+guard: `ct-switch-id="id"` names a control of the page and
+`ct-switch-value="v"` the value it must have. While the control has another
+value — or there is no element with that id — the element is skipped, as if
+it were not written.
+
+```html
+<select id="course"><option value="soup">Soup</option><option value="salad">Salad</option></select>
+
+<template-url url="/kitchen/soup"  ct-switch-id="course" ct-switch-value="soup"></template-url>
+<template-url url="/kitchen/salad" ct-switch-id="course" ct-switch-value="salad"></template-url>
+```
+
+### `<template-header>` — request headers
+
+| Attribute | Description |
+|---|---|
+| `name="x"`  | name of the header |
+| `value="x"` | its value |
+
+Every `<template-header>` of the template goes with the request in the
+`fetch*` modes, whatever the role. A `submit` mode is a form submit and
+carries none.
 
 ### `<template-loading>` — placeholder while in-flight
 
-Inner HTML written into `response-target-*` while the request is open.
-Cleared automatically when the response arrives.
+Inner HTML shown while a request of a `fetch*` mode is open, and cleared
+when its response arrives.
+
+| Attribute | Description |
+|---|---|
+| `target="id"` | the element it is written into. Without it: the response target (`response-target-ok-id`, else `response-target-id`) and, when there is one, the lightbox (`response-lightbox-ok-id`, else `response-lightbox-id`) |
 
 ### `<template-response-ok>` — success template
 
@@ -111,13 +192,22 @@ over `response-target-id` / `response-target-ok-id`, which act only as the
 
 ### `<template-response-fail>` — failure template
 
-Inner HTML rendered on failure. Selected by best-match:
+Inner HTML rendered on failure. The one to render is chosen by its `type`:
+
+| `type` | Chosen for |
+|---|---|
+| `type="404"` | that HTTP status, exactly |
+| `type="4xx"`, `type="5xx"` | any status from 400 to 499, or from 500 to 599, when no `type` names it exactly |
+| `type="no-response"` | a request with no response: the network failed, or the body could not be read |
+
+One with no `type` is never chosen. When none is chosen for an HTTP error,
+the body of the response goes as it came to the destination of the failure
+(`response-target-fail-id` / `response-lightbox-fail-id`, else the general
+ones).
 
 | Attribute | Description |
 |---|---|
-| `type="network\|http\|parse"` | match a specific failure family |
-| `code="404"`                   | match a specific HTTP status |
-| (none)                         | catch-all |
+| `target="id"` | the element it is rendered into. Without it: the destination of the failure of the `<template-url>` |
 
 Elements inside it are filled from the failure:
 
@@ -129,7 +219,8 @@ Elements inside it are filled from the failure:
 ### `<template-lock-dirty>` / `<template-dirty-clean>`
 
 Declarative dirty-state automation. Run after a request completes to
-mark or clean the closure's dirty templates without code.
+mark or clean the closure's dirty templates without code — see
+*Dirty-state automation* in `<target-closure>`.
 
 ## Public methods
 
@@ -164,17 +255,31 @@ emitter is `<signal-event>`:
 
 > **Note:** repeated field names (a checkbox group, `<select multiple>`)
 > are **preserved**, not collapsed to the last value. In `fetch-json` they
-> become a JSON **array** (`"roles":["admin","editor"]`); in `flat` /
-> `prefix` packaging and `submit` / `fetch` modes they stay as multiple
-> `name=…` pairs, matching native form encoding.
+> become a JSON **array** (`"roles":["admin","editor"]`), as in the JSON
+> of a `<template-section name>`; with `standalone-inputs` in the `submit` /
+> `fetch` modes they stay as multiple `name=…` pairs, matching native form
+> encoding.
 
 > **Note:** after a request the template dispatches a `closure-response-notify`
 > event on the enclosing `<target-closure>` (via `_notifyClosure`), with detail
 > `{ html, ok, status, role }` — `bubbles: false`. (Named to avoid clashing with
 > the `<closure-response>` **element** the server sends, which is the opposite
-> direction.) With `delegate-response` set it does **not** insert the response
-> into a target at all and relies on this event, letting the lightbox or another
-> container render the body itself.
+> direction.) It comes after every response, and also after a request that got
+> none — the network failed, or the body could not be read: then `ok` is
+> `false`, `status` is `0` and `html` is the message of the error.
+
+> **Note — `delegate-response`.** The template does not interpret the
+> response: a `<closure-response>` in it is not processed by the template.
+> The body goes as it came to the destination of `response-*`: a
+> `<closure-lightbox>` (`response-lightbox-id`), which processes it itself,
+> or a target element, where it is written as markup.
+> `closure-response-notify` is dispatched as always.
+
+> **Note — one request at a time.** While a request of the template is open —
+> from the moment it is sent until the body of its response has been read —
+> another run of that template is ignored: a double click sends once. A
+> response can run the template again (an `execute-template` directive): by
+> then its request is closed.
 
 > **Note:** having **no** destination (no `response-target*`, no
 > `<template-response-ok/fail target>`, no `response-lightbox*`) is legitimate —
@@ -192,7 +297,9 @@ emitter is `<signal-event>`:
 > **Note:** when no `<template-section>` is declared and a
 > `submittedForm` is passed in (e.g. a native form submit captured by
 > `<target-closure>`), `execute` packages **its** fields verbatim
-> instead of inventing sections.
+> instead of inventing sections. With a `<template-section>` the form is
+> packaged by the sections, together with the forms the closure gathered —
+> by itself when the closure gathers none (`group-behavior="none"`).
 
 > **Note:** `<template-section>` is what declares **how gathered forms are
 > packaged** — `group-behavior` only decides *which* forms are collected.
@@ -209,9 +316,9 @@ emitter is `<signal-event>`:
 
 > **Note:** the `ct-role` resolution always prefers a role-specific
 > child (`<template-url ct-role="approve">`) over the catch-all
-> (`<template-url>`). If the role-specific child has a `switch` guard
-> that fails, the resolver does **not** fall through to the catch-all
-> automatically — author guards accordingly.
+> (`<template-url>`). A role-specific child whose guard (`ct-switch-id`)
+> fails is skipped as if it were not there, so the catch-all is the one used
+> then.
 
 ---
 %%>*/
@@ -256,8 +363,13 @@ class ClosureTemplate extends HTMLElement {
 
     // Collect data from forms
     var data = {};
-    if (sections.length > 0 && forms.length > 0) {
-      data = this._collectData(forms);
+    // The sections package the forms the closure gathered and the form that
+    // was sent, when it is not one of them: with group-behavior="none"
+    // nothing is gathered, and its fields would be lost
+    var packed = Array.prototype.slice.call(forms);
+    if (submittedForm && packed.indexOf(submittedForm) < 0) packed.push(submittedForm);
+    if (sections.length > 0 && packed.length > 0) {
+      data = this._collectData(packed);
     } else if (forms.length > 0 && !submittedForm) {
       // Footgun guard: forms were gathered (group-behavior="combine-*") but no
       // <template-section> declares how to package them, so their fields would
@@ -366,13 +478,26 @@ class ClosureTemplate extends HTMLElement {
       if (this._inFlight) return;
       self._showLoading(responseAttrs);
       this._inFlight = true;
+      // What the closure had marked dirty when the request left: an edit
+      // made while it is on its way is not what this request saved
+      var sentClosure = this.closest('target-closure');
+      var sentMarks = sentClosure ? (sentClosure._dirtyMarks || 0) : 0;
+      var editedSince = function() {
+        return !!sentClosure && (sentClosure._dirtyMarks || 0) !== sentMarks;
+      };
       fetch(fetchUrl, fetchOpts).then(function(r) {
+        // The request is open until its body has been read
+        return r.text().then(function(html) { return { response: r, html: html }; });
+      }).then(function(got) {
+        // Released right before the response is processed, not after: it
+        // may run this same template again (an execute-template directive)
         self._inFlight = false;
-        self._handleResponse(r, responseAttrs, role);
-      }).catch(function(err) {
+        self._handleResponse(got.response, got.html, responseAttrs, role, editedSince());
+      }, function(err) {
+        // No response: the network failed, or the body could not be read
         self._inFlight = false;
         self._clearLoading(responseAttrs);
-        self._handleFail('no-response', 0, err.message, responseAttrs);
+        self._handleNoResponse((err && err.message) || String(err), responseAttrs, role, editedSince());
       });
     } else {
       // shared with closureFreeSubmit: a field may be called `submit`, and
@@ -497,15 +622,19 @@ class ClosureTemplate extends HTMLElement {
   }
 
   // ---
+  // parse / delegate-response: written on the template itself or on a
+  // <template-response> child
   _shouldParseResponse() {
+    if (this.getAttribute('parse') === 'closure-response') return true;
     var tr = this.querySelector('template-response');
-    return tr && tr.getAttribute('parse') === 'closure-response';
+    return !!tr && tr.getAttribute('parse') === 'closure-response';
   }
 
   // ---
   _shouldDelegateResponse() {
+    if (this.hasAttribute('delegate-response')) return true;
     var tr = this.querySelector('template-response');
-    return tr && tr.hasAttribute('delegate-response');
+    return !!tr && tr.hasAttribute('delegate-response');
   }
 
   // ---
@@ -615,104 +744,117 @@ class ClosureTemplate extends HTMLElement {
   }
 
   // ---
-  _handleResponse(response, responseAttrs, role) {
+  // `html` is the body of the response, already read. `edited`: something
+  // of the closure was edited while the request was on its way.
+  _handleResponse(response, html, responseAttrs, role, edited) {
     var self = this;
-    response.text().then(function(html) {
-      // Ghost-response: the template (and its closure) was detached while the
-      // request was in flight. ClosureResponse mutates the *live* global DOM
-      // (getElementById/querySelector), so a dead component could pop
-      // lightboxes / redirect out of nowhere. Default is to DISCARD; the app
-      // can listen for `closure-ghost-response` (on document) and
-      // preventDefault() to process it anyway.
-      if (!self.isConnected) {
-        var ghost = new CustomEvent('closure-ghost-response', {
-          cancelable: true,
-          detail: { html: html, status: response.status, ok: response.ok, role: role, source: self },
-        });
-        if (document.dispatchEvent(ghost)) return; // not prevented → discard
-        // preventDefault() called → fall through and process it anyway
-      }
-      /*<%% if:mockup %%>*/
-      console.log('DBG _handleResponse: delegate=', self._shouldDelegateResponse(), 'parse=', self._shouldParseResponse());
-      console.log('DBG _handleResponse: responseAttrs=', responseAttrs);
-      /*<%% end %%>*/
-      self._clearLoading(responseAttrs);
+    // Ghost-response: the template (and its closure) was detached while the
+    // request was in flight. ClosureResponse mutates the *live* global DOM
+    // (getElementById/querySelector), so a dead component could pop
+    // lightboxes / redirect out of nowhere. Default is to DISCARD; the app
+    // can listen for `closure-ghost-response` (on document) and
+    // preventDefault() to process it anyway.
+    if (!self.isConnected) {
+      var ghost = new CustomEvent('closure-ghost-response', {
+        cancelable: true,
+        detail: { html: html, status: response.status, ok: response.ok, role: role, source: self },
+      });
+      if (document.dispatchEvent(ghost)) return; // not prevented → discard
+      // preventDefault() called → fall through and process it anyway
+    }
+    /*<%% if:mockup %%>*/
+    console.log('DBG _handleResponse: delegate=', self._shouldDelegateResponse(), 'parse=', self._shouldParseResponse());
+    console.log('DBG _handleResponse: responseAttrs=', responseAttrs);
+    /*<%% end %%>*/
+    self._clearLoading(responseAttrs);
 
-      if (!response.ok) {
-        var handled = self._handleFail(String(response.status), response.status, html, responseAttrs);
-        if (handled) {
-          // Still notify: closure-response-notify is a reliable "a response
-          // settled" channel, so it fires even when a <template-response-fail>
-          // rendered the error itself.
-          self._executeDirtyClean(false, role);
+    if (!response.ok) {
+      var handled = self._handleFail(String(response.status), response.status, html, responseAttrs);
+      if (handled) {
+        // Still notify: closure-response-notify is a reliable "a response
+        // settled" channel, so it fires even when a <template-response-fail>
+        // rendered the error itself.
+        self._executeDirtyClean(false, role, edited);
+        self._notifyClosure(html, response, role);
+        return;
+      }
+    }
+
+    // Delegate: skip parsing, let the target handle it
+    if (response.ok && self._shouldDelegateResponse()) {
+      /*<%% if:mockup %%>*/
+      console.log('DBG: delegating response');
+      /*<%% end %%>*/
+      // Fall through — HTML goes to lightbox/target as-is, they parse it
+    }
+    // Parse closure-response directives if enabled
+    else if (response.ok && self._shouldParseResponse()) {
+      var closure = self.closest('target-closure');
+      var result = ClosureResponse.process(html, closure);
+      if (result) {
+        if (result.handled) {
+          self._executeDirtyClean(true, role, edited);
           self._notifyClosure(html, response, role);
           return;
         }
+        html = result.html;
       }
+    }
 
-      // Delegate: skip parsing, let the target handle it
-      if (response.ok && self._shouldDelegateResponse()) {
-        /*<%% if:mockup %%>*/
-        console.log('DBG: delegating response');
-        /*<%% end %%>*/
-        // Fall through — HTML goes to lightbox/target as-is, they parse it
+    // Check template-response-ok
+    if (response.ok) {
+      var okEl = self._findResponseOk();
+      if (okEl) {
+        html = self._renderTemplate(okEl, response.status, html);
       }
-      // Parse closure-response directives if enabled
-      else if (response.ok && self._shouldParseResponse()) {
-        var closure = self.closest('target-closure');
-        var result = ClosureResponse.process(html, closure);
-        if (result) {
-          if (result.handled) {
-            self._executeDirtyClean(true, role);
-            self._notifyClosure(html, response, role);
-            return;
-          }
-          html = result.html;
-        }
+    }
+
+    var suffix = response.ok ? 'ok' : 'fail';
+
+    // Lightbox
+    var lbId = responseAttrs['response-lightbox-' + suffix + '-id']
+            || responseAttrs['response-lightbox-id'];
+    if (lbId) {
+      var lb = document.getElementById(lbId);
+      /*<%% if:mockup %%>*/
+      console.log('DBG: lightbox id=', lbId, 'found=', !!lb, 'showResponse=', !!(lb && lb.showResponse));
+      /*<%% end %%>*/
+      if (lb) {
+        if (response.ok) lb.showResponse(html);
+        else lb.showError(html);
       }
+    }
 
-      // Check template-response-ok
-      if (response.ok) {
-        var okEl = self._findResponseOk();
-        if (okEl) {
-          html = self._renderTemplate(okEl, response.status, html);
-        }
-      }
+    // Target — a `<template-response-ok target>` WINS; the response-target-*
+    // attributes are the **fallback** (used only when the ok template has no
+    // target of its own), so the body is injected exactly once instead of
+    // landing in two places. Mirrors how _handleFail resolves
+    // `<template-response-fail target>` vs response-target-fail-id.
+    var okEl = response.ok ? self._findResponseOk() : null;
+    var targetId = (okEl && okEl.hasAttribute('target') && okEl.getAttribute('target'))
+                || responseAttrs['response-target-' + suffix + '-id']
+                || responseAttrs['response-target-id'];
+    if (targetId) {
+      var target = document.getElementById(targetId);
+      if (target) target.innerHTML = html;
+    }
 
-      var suffix = response.ok ? 'ok' : 'fail';
+    // Dirty clean
+    self._executeDirtyClean(response.ok, role, edited);
+    self._notifyClosure(html, response, role);
+  }
 
-      // Lightbox
-      var lbId = responseAttrs['response-lightbox-' + suffix + '-id']
-              || responseAttrs['response-lightbox-id'];
-      if (lbId) {
-        var lb = document.getElementById(lbId);
-        /*<%% if:mockup %%>*/
-        console.log('DBG: lightbox id=', lbId, 'found=', !!lb, 'showResponse=', !!(lb && lb.showResponse));
-        /*<%% end %%>*/
-        if (lb) {
-          if (response.ok) lb.showResponse(html);
-          else lb.showError(html);
-        }
-      }
-
-      // Target — a `<template-response-ok target>` WINS; the response-target-*
-      // attributes are the **fallback** (used only when the ok template has no
-      // target of its own), so the body is injected exactly once instead of
-      // landing in two places. Mirrors how _handleFail resolves
-      // `<template-response-fail target>` vs response-target-fail-id.
-      var okEl = response.ok ? self._findResponseOk() : null;
-      var targetId = (okEl && okEl.hasAttribute('target') && okEl.getAttribute('target'))
-                  || responseAttrs['response-target-' + suffix + '-id']
-                  || responseAttrs['response-target-id'];
-      if (targetId) {
-        var target = document.getElementById(targetId);
-        if (target) target.innerHTML = html;
-      }
-
-      // Dirty clean
-      self._executeDirtyClean(response.ok, role);
-      self._notifyClosure(html, response, role);
-    });
+  // ---
+  // No response at all: the network failed, or the body of the response
+  // could not be read. A failure like any other: its template if there is
+  // one, <template-dirty-clean> and closure-response-notify, with the
+  // message of the error as the body. A template that left the page
+  // meanwhile tells nobody, as with a response (closure-ghost-response).
+  _handleNoResponse(message, responseAttrs, role, edited) {
+    this._handleFail('no-response', 0, message, responseAttrs);
+    if (!this.isConnected) return;
+    this._executeDirtyClean(false, role, edited);
+    this._notifyClosure(message, { ok: false, status: 0 }, role);
   }
 
 
@@ -851,7 +993,10 @@ class ClosureTemplate extends HTMLElement {
   }
 
   // ---
-  _executeDirtyClean(ok, role) {
+  _executeDirtyClean(ok, role, edited) {
+    // Something was edited while the request was on its way: what this
+    // response would clean is not what was sent
+    if (edited) return;
     var cleans = this.querySelectorAll('template-dirty-clean');
     var closure = this.closest('target-closure');
     if (!closure) return;

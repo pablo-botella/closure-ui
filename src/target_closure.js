@@ -67,6 +67,9 @@ its tree.
 | `<form closure="name">`       | the closure with that `name` (anywhere in the doc) |
 | `<form>` (no `closure` attr)  | nothing — submits natively |
 
+A form that names another closure is that closure's also when it is
+written inside this one: this closure does not gather it.
+
 ### Observable dirty-state attributes
 
 Place on **any** descendant of a closure:
@@ -91,7 +94,7 @@ Place on **any** descendant of a closure:
 
 | Event | Bubbles | Cancelable | Detail |
 |---|---|---|---|
-| `closure-response-notify` | no | no | `{ html, ok, status, role }` — fired on the closure by `<closure-template>` after **every** settled response (`ok` true/false); the only exception is a closure detached mid-flight (see `closure-ghost-response`) |
+| `closure-response-notify` | no | no | `{ html, ok, status, role }` — fired on the closure by `<closure-template>` after **every** settled response (`ok` true/false), and after a request that got none (the network failed: `ok` false, `status` `0`, `html` the message of the error); the only exception is a closure detached mid-flight (see `closure-ghost-response`) |
 | `closure-fetch-error` | yes | yes | `{ url, error, message }` — a **captured** submit / anchor fetch failed at the network level |
 | `closure-ghost-response` (fired on `document`) | — | yes | `{ html, …, source }` — a response arrived for a closure/template **detached mid-flight**. Discarded by default; **`preventDefault()` to process it anyway**. Also fired by `<closure-template>` |
 
@@ -206,7 +209,8 @@ For brevity, only the closure-specific bits are listed here.
 | Attribute | Effect |
 |---|---|
 | `ct-role="x"`           | match the `<template-url>` / `<template-section>` whose `ct-role` is `x` |
-| `closure-template="x"`  | aim a specific `<closure-template name="x">` (default: the first template) |
+| `closure-template="x"`  | aim a specific `<closure-template name="x">` (default: the first template). A name that no template of the closure has runs the first template too, and says so in the console (`console.warn`) |
+| `clean-dirty`           | clean the dirty state of the closure, every template of it, before the action runs |
 
 Without `ct-role`, the default `<template-url>` (and ct-role-less items)
 are used.
@@ -233,22 +237,30 @@ source is left alone (it submits by itself).
 | `ct-role="x"`      | only block when this role's template is dirty |
 | `ignore`           | explicitly do **not** block for this role |
 
+> **Note — what `<template-dirty-clean>` cleans.** It runs when the response
+> of its template arrives. A request that got no response (the network
+> failed) is a failure like any other: `result="always"` cleans, `result="ok"`
+> does not. And it cleans what was dirty **when the request was sent**: if
+> something of the closure is edited while the request is on its way, the
+> clean of that response is not done — the closure stays dirty, and
+> `block-unload` goes on asking.
+
 ## Example
 
 ```html
 <target-closure name="user-edit" group-behavior="combine-sections">
-  <closure-template name="save">
+  <closure-template name="save" send-behavior="fetch">
     <template-url url="/admin/users/save" method="POST"
                   response-lightbox-id="result"></template-url>
-    <template-section section="profile" mode="prefix"></template-section>
-    <template-section section="prefs"   mode="json" name="prefs_json"></template-section>
-    <template-field name="csrf" dyn-value-id="csrf-token"></template-field>
+    <template-section section="profile" standalone-inputs></template-section>
+    <template-section section="prefs"   name="prefs_json"></template-section>
+    <template-field name="csrf" value="k9-basil"></template-field>
     <template-lock-dirty block-unload></template-lock-dirty>
     <template-dirty-clean result="ok" templates="save"></template-dirty-clean>
   </closure-template>
 
-  <form closure section="profile">…</form>
-  <form closure section="prefs">…</form>
+  <form closure section="profile"><input name="name" value="Ana"></form>
+  <form closure section="prefs"><input name="lang" value="en"></form>
 
   <btn-grid>
     <closure-btn ct-role="save" class="primary">Save</closure-btn>
@@ -257,7 +269,14 @@ source is left alone (it submits by itself).
 
   <span dirty-show="show">●</span>
 </target-closure>
+
+<closure-lightbox id="result" title="Saved"></closure-lightbox>
 ```
+
+*Save* posts `profile_name=Ana`, `prefs_json={"prefs_lang":"en"}` and
+`csrf=k9-basil` to `/admin/users/save`, and the answer is shown in the
+lightbox. The fields of `profile` travel one by one
+(`standalone-inputs`); those of `prefs`, as one JSON field (`name`).
 
 ## Behaviour
 
@@ -484,6 +503,8 @@ class TargetClosure extends HTMLElement {
       for (var i = 0; i < all.length; i++) {
         if (all[i].getAttribute('name') === name) return all[i];
       }
+      // Which template runs then is not decided here: the first one, as always
+      console.warn('target-closure: no <closure-template name="' + name + '"> in this closure — the first template runs instead');
     }
     return all[0];
   }
@@ -494,14 +515,19 @@ class TargetClosure extends HTMLElement {
     var self = this;
     var result = [];
 
+    var name = this.getAttribute('name');
     this.querySelectorAll('form[closure]').forEach(function(f) {
-      if (behavior === 'combine-sections' && f.closest('target-closure') !== self) return;
-      // combine-children: include all nested forms too
+      var inner = f.closest('target-closure');
+      if (behavior === 'combine-sections' && inner !== self) return;
+      // A form that names another closure is that closure's, not ours: the
+      // submit handler says the same. combine-children takes the forms of
+      // the closures inside too, so there the name of its own closure counts.
+      var named = f.getAttribute('closure');
+      if (named && named !== (name || '') && named !== (inner.getAttribute('name') || '')) return;
       result.push(f);
     });
 
     // External forms by name
-    var name = this.getAttribute('name');
     if (name) {
       document.querySelectorAll('form[closure="' + name + '"]').forEach(function(f) {
         if (!self.contains(f)) result.push(f);
@@ -576,6 +602,9 @@ class TargetClosure extends HTMLElement {
   }
 
   _markDirty() {
+    // Counted, so that a template can tell whether something was edited
+    // while its request was on its way (<template-dirty-clean>)
+    this._dirtyMarks = (this._dirtyMarks || 0) + 1;
     // Mark every named template dirty so dirty-template="x" scoping and
     // <template-dirty-clean templates="x"> have keys to act on; fall
     // back to _default when the closure has no named templates

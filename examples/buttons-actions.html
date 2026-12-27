@@ -157,7 +157,10 @@
 <p>Complete wiring of a workflow: the closure gathers the forms by section
    (<code>group-behavior="combine-sections"</code>), the template declares the
    submit URL and how to package each section, and the button with
-   <code>ct-role="save"</code> fires it. The closure also tracks the
+   <code>ct-role="save"</code> fires it. The profile travels as fields of its
+   own, <code>profile_name</code> and <code>profile_email</code>
+   (<code>standalone-inputs</code>), and the preferences as one JSON field,
+   <code>prefs={"prefs_language":"en"}</code> (<code>name="prefs"</code>). The closure also tracks the
    <em>dirty state</em>: type into any field and the dot appears
    (<code>dirty-show="show"</code>).</p>
 
@@ -167,8 +170,8 @@
                   send-behavior="fetch"
                   ct-role="save"
                   response-target-id="save-result"></template-url>
-    <template-section section="profile" mode="prefix"></template-section>
-    <template-section section="prefs"   mode="prefix"></template-section>
+    <template-section section="profile" standalone-inputs></template-section>
+    <template-section section="prefs"   name="prefs"></template-section>
     <template-field name="origin" value="demo"></template-field>
     <template-dirty-clean result="ok" templates="save"></template-dirty-clean>
     <template-response-fail type="no-response">
@@ -179,8 +182,8 @@
   <h3>Profile <span dirty-show="show" title="There are unsaved changes">●</span></h3>
 
   <form closure section="profile">
-    <p><label>Name <input type="text" name="name" value="Pablo"></label></p>
-    <p><label>Email <input type="text" name="email" value="pablo@pbn.es"></label></p>
+    <p><label>Name <input type="text" name="name" value="Ana"></label></p>
+    <p><label>Email <input type="text" name="email" value="ana@example.com"></label></p>
   </form>
 
   <form closure section="prefs">
@@ -202,8 +205,8 @@
     &lt;template-url url="/api/users/save" method="POST"
                   send-behavior="fetch" ct-role="save"
                   response-target-id="save-result"&gt;&lt;/template-url&gt;
-    &lt;template-section section="profile" mode="prefix"&gt;&lt;/template-section&gt;
-    &lt;template-section section="prefs"   mode="prefix"&gt;&lt;/template-section&gt;
+    &lt;template-section section="profile" standalone-inputs&gt;&lt;/template-section&gt;
+    &lt;template-section section="prefs"   name="prefs"&gt;&lt;/template-section&gt;
     &lt;template-field name="origin" value="demo"&gt;&lt;/template-field&gt;
     &lt;template-dirty-clean result="ok" templates="save"&gt;&lt;/template-dirty-clean&gt;
     &lt;template-response-fail type="no-response"&gt;

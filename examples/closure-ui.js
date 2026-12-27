@@ -2173,6 +2173,8 @@ class TargetClosure extends HTMLElement {
       for (var i = 0; i < all.length; i++) {
         if (all[i].getAttribute('name') === name) return all[i];
       }
+      // Which template runs then is not decided here: the first one, as always
+      console.warn('target-closure: no <closure-template name="' + name + '"> in this closure — the first template runs instead');
     }
     return all[0];
   }
@@ -2183,14 +2185,19 @@ class TargetClosure extends HTMLElement {
     var self = this;
     var result = [];
 
+    var name = this.getAttribute('name');
     this.querySelectorAll('form[closure]').forEach(function(f) {
-      if (behavior === 'combine-sections' && f.closest('target-closure') !== self) return;
-      // combine-children: include all nested forms too
+      var inner = f.closest('target-closure');
+      if (behavior === 'combine-sections' && inner !== self) return;
+      // A form that names another closure is that closure's, not ours: the
+      // submit handler says the same. combine-children takes the forms of
+      // the closures inside too, so there the name of its own closure counts.
+      var named = f.getAttribute('closure');
+      if (named && named !== (name || '') && named !== (inner.getAttribute('name') || '')) return;
       result.push(f);
     });
 
     // External forms by name
-    var name = this.getAttribute('name');
     if (name) {
       document.querySelectorAll('form[closure="' + name + '"]').forEach(function(f) {
         if (!self.contains(f)) result.push(f);
@@ -2265,6 +2272,9 @@ class TargetClosure extends HTMLElement {
   }
 
   _markDirty() {
+    // Counted, so that a template can tell whether something was edited
+    // while its request was on its way (<template-dirty-clean>)
+    this._dirtyMarks = (this._dirtyMarks || 0) + 1;
     // Mark every named template dirty so dirty-template="x" scoping and
     // <template-dirty-clean templates="x"> have keys to act on; fall
     // back to _default when the closure has no named templates
@@ -2425,8 +2435,13 @@ class ClosureTemplate extends HTMLElement {
 
     // Collect data from forms
     var data = {};
-    if (sections.length > 0 && forms.length > 0) {
-      data = this._collectData(forms);
+    // The sections package the forms the closure gathered and the form that
+    // was sent, when it is not one of them: with group-behavior="none"
+    // nothing is gathered, and its fields would be lost
+    var packed = Array.prototype.slice.call(forms);
+    if (submittedForm && packed.indexOf(submittedForm) < 0) packed.push(submittedForm);
+    if (sections.length > 0 && packed.length > 0) {
+      data = this._collectData(packed);
     } else if (forms.length > 0 && !submittedForm) {
       // Footgun guard: forms were gathered (group-behavior="combine-*") but no
       // <template-section> declares how to package them, so their fields would
@@ -2535,13 +2550,26 @@ class ClosureTemplate extends HTMLElement {
       if (this._inFlight) return;
       self._showLoading(responseAttrs);
       this._inFlight = true;
+      // What the closure had marked dirty when the request left: an edit
+      // made while it is on its way is not what this request saved
+      var sentClosure = this.closest('target-closure');
+      var sentMarks = sentClosure ? (sentClosure._dirtyMarks || 0) : 0;
+      var editedSince = function() {
+        return !!sentClosure && (sentClosure._dirtyMarks || 0) !== sentMarks;
+      };
       fetch(fetchUrl, fetchOpts).then(function(r) {
+        // The request is open until its body has been read
+        return r.text().then(function(html) { return { response: r, html: html }; });
+      }).then(function(got) {
+        // Released right before the response is processed, not after: it
+        // may run this same template again (an execute-template directive)
         self._inFlight = false;
-        self._handleResponse(r, responseAttrs, role);
-      }).catch(function(err) {
+        self._handleResponse(got.response, got.html, responseAttrs, role, editedSince());
+      }, function(err) {
+        // No response: the network failed, or the body could not be read
         self._inFlight = false;
         self._clearLoading(responseAttrs);
-        self._handleFail('no-response', 0, err.message, responseAttrs);
+        self._handleNoResponse((err && err.message) || String(err), responseAttrs, role, editedSince());
       });
     } else {
       // shared with closureFreeSubmit: a field may be called `submit`, and
@@ -2666,15 +2694,19 @@ class ClosureTemplate extends HTMLElement {
   }
 
   // ---
+  // parse / delegate-response: written on the template itself or on a
+  // <template-response> child
   _shouldParseResponse() {
+    if (this.getAttribute('parse') === 'closure-response') return true;
     var tr = this.querySelector('template-response');
-    return tr && tr.getAttribute('parse') === 'closure-response';
+    return !!tr && tr.getAttribute('parse') === 'closure-response';
   }
 
   // ---
   _shouldDelegateResponse() {
+    if (this.hasAttribute('delegate-response')) return true;
     var tr = this.querySelector('template-response');
-    return tr && tr.hasAttribute('delegate-response');
+    return !!tr && tr.hasAttribute('delegate-response');
   }
 
   // ---
@@ -2784,97 +2816,110 @@ class ClosureTemplate extends HTMLElement {
   }
 
   // ---
-  _handleResponse(response, responseAttrs, role) {
+  // `html` is the body of the response, already read. `edited`: something
+  // of the closure was edited while the request was on its way.
+  _handleResponse(response, html, responseAttrs, role, edited) {
     var self = this;
-    response.text().then(function(html) {
-      // Ghost-response: the template (and its closure) was detached while the
-      // request was in flight. ClosureResponse mutates the *live* global DOM
-      // (getElementById/querySelector), so a dead component could pop
-      // lightboxes / redirect out of nowhere. Default is to DISCARD; the app
-      // can listen for `closure-ghost-response` (on document) and
-      // preventDefault() to process it anyway.
-      if (!self.isConnected) {
-        var ghost = new CustomEvent('closure-ghost-response', {
-          cancelable: true,
-          detail: { html: html, status: response.status, ok: response.ok, role: role, source: self },
-        });
-        if (document.dispatchEvent(ghost)) return; // not prevented → discard
-        // preventDefault() called → fall through and process it anyway
-      }
-      
-      self._clearLoading(responseAttrs);
+    // Ghost-response: the template (and its closure) was detached while the
+    // request was in flight. ClosureResponse mutates the *live* global DOM
+    // (getElementById/querySelector), so a dead component could pop
+    // lightboxes / redirect out of nowhere. Default is to DISCARD; the app
+    // can listen for `closure-ghost-response` (on document) and
+    // preventDefault() to process it anyway.
+    if (!self.isConnected) {
+      var ghost = new CustomEvent('closure-ghost-response', {
+        cancelable: true,
+        detail: { html: html, status: response.status, ok: response.ok, role: role, source: self },
+      });
+      if (document.dispatchEvent(ghost)) return; // not prevented → discard
+      // preventDefault() called → fall through and process it anyway
+    }
+    
+    self._clearLoading(responseAttrs);
 
-      if (!response.ok) {
-        var handled = self._handleFail(String(response.status), response.status, html, responseAttrs);
-        if (handled) {
-          // Still notify: closure-response-notify is a reliable "a response
-          // settled" channel, so it fires even when a <template-response-fail>
-          // rendered the error itself.
-          self._executeDirtyClean(false, role);
+    if (!response.ok) {
+      var handled = self._handleFail(String(response.status), response.status, html, responseAttrs);
+      if (handled) {
+        // Still notify: closure-response-notify is a reliable "a response
+        // settled" channel, so it fires even when a <template-response-fail>
+        // rendered the error itself.
+        self._executeDirtyClean(false, role, edited);
+        self._notifyClosure(html, response, role);
+        return;
+      }
+    }
+
+    // Delegate: skip parsing, let the target handle it
+    if (response.ok && self._shouldDelegateResponse()) {
+      
+      // Fall through — HTML goes to lightbox/target as-is, they parse it
+    }
+    // Parse closure-response directives if enabled
+    else if (response.ok && self._shouldParseResponse()) {
+      var closure = self.closest('target-closure');
+      var result = ClosureResponse.process(html, closure);
+      if (result) {
+        if (result.handled) {
+          self._executeDirtyClean(true, role, edited);
           self._notifyClosure(html, response, role);
           return;
         }
+        html = result.html;
       }
+    }
 
-      // Delegate: skip parsing, let the target handle it
-      if (response.ok && self._shouldDelegateResponse()) {
-        
-        // Fall through — HTML goes to lightbox/target as-is, they parse it
+    // Check template-response-ok
+    if (response.ok) {
+      var okEl = self._findResponseOk();
+      if (okEl) {
+        html = self._renderTemplate(okEl, response.status, html);
       }
-      // Parse closure-response directives if enabled
-      else if (response.ok && self._shouldParseResponse()) {
-        var closure = self.closest('target-closure');
-        var result = ClosureResponse.process(html, closure);
-        if (result) {
-          if (result.handled) {
-            self._executeDirtyClean(true, role);
-            self._notifyClosure(html, response, role);
-            return;
-          }
-          html = result.html;
-        }
+    }
+
+    var suffix = response.ok ? 'ok' : 'fail';
+
+    // Lightbox
+    var lbId = responseAttrs['response-lightbox-' + suffix + '-id']
+            || responseAttrs['response-lightbox-id'];
+    if (lbId) {
+      var lb = document.getElementById(lbId);
+      
+      if (lb) {
+        if (response.ok) lb.showResponse(html);
+        else lb.showError(html);
       }
+    }
 
-      // Check template-response-ok
-      if (response.ok) {
-        var okEl = self._findResponseOk();
-        if (okEl) {
-          html = self._renderTemplate(okEl, response.status, html);
-        }
-      }
+    // Target — a `<template-response-ok target>` WINS; the response-target-*
+    // attributes are the **fallback** (used only when the ok template has no
+    // target of its own), so the body is injected exactly once instead of
+    // landing in two places. Mirrors how _handleFail resolves
+    // `<template-response-fail target>` vs response-target-fail-id.
+    var okEl = response.ok ? self._findResponseOk() : null;
+    var targetId = (okEl && okEl.hasAttribute('target') && okEl.getAttribute('target'))
+                || responseAttrs['response-target-' + suffix + '-id']
+                || responseAttrs['response-target-id'];
+    if (targetId) {
+      var target = document.getElementById(targetId);
+      if (target) target.innerHTML = html;
+    }
 
-      var suffix = response.ok ? 'ok' : 'fail';
+    // Dirty clean
+    self._executeDirtyClean(response.ok, role, edited);
+    self._notifyClosure(html, response, role);
+  }
 
-      // Lightbox
-      var lbId = responseAttrs['response-lightbox-' + suffix + '-id']
-              || responseAttrs['response-lightbox-id'];
-      if (lbId) {
-        var lb = document.getElementById(lbId);
-        
-        if (lb) {
-          if (response.ok) lb.showResponse(html);
-          else lb.showError(html);
-        }
-      }
-
-      // Target — a `<template-response-ok target>` WINS; the response-target-*
-      // attributes are the **fallback** (used only when the ok template has no
-      // target of its own), so the body is injected exactly once instead of
-      // landing in two places. Mirrors how _handleFail resolves
-      // `<template-response-fail target>` vs response-target-fail-id.
-      var okEl = response.ok ? self._findResponseOk() : null;
-      var targetId = (okEl && okEl.hasAttribute('target') && okEl.getAttribute('target'))
-                  || responseAttrs['response-target-' + suffix + '-id']
-                  || responseAttrs['response-target-id'];
-      if (targetId) {
-        var target = document.getElementById(targetId);
-        if (target) target.innerHTML = html;
-      }
-
-      // Dirty clean
-      self._executeDirtyClean(response.ok, role);
-      self._notifyClosure(html, response, role);
-    });
+  // ---
+  // No response at all: the network failed, or the body of the response
+  // could not be read. A failure like any other: its template if there is
+  // one, <template-dirty-clean> and closure-response-notify, with the
+  // message of the error as the body. A template that left the page
+  // meanwhile tells nobody, as with a response (closure-ghost-response).
+  _handleNoResponse(message, responseAttrs, role, edited) {
+    this._handleFail('no-response', 0, message, responseAttrs);
+    if (!this.isConnected) return;
+    this._executeDirtyClean(false, role, edited);
+    this._notifyClosure(message, { ok: false, status: 0 }, role);
   }
 
 
@@ -3013,7 +3058,10 @@ class ClosureTemplate extends HTMLElement {
   }
 
   // ---
-  _executeDirtyClean(ok, role) {
+  _executeDirtyClean(ok, role, edited) {
+    // Something was edited while the request was on its way: what this
+    // response would clean is not what was sent
+    if (edited) return;
     var cleans = this.querySelectorAll('template-dirty-clean');
     var closure = this.closest('target-closure');
     if (!closure) return;

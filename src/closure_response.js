@@ -3,8 +3,8 @@
 
 Processes server-response HTML for closure directives. Not a custom
 element — it's a singleton object exposed on `window` and called by
-`<closure-template>` when its `<template-response parse="closure-response">`
-child is present.
+`<closure-template>` when it says `parse="closure-response"`, on itself or on
+a `<template-response>` child.
 
 The processor parses the response HTML looking for a top-level
 `<closure-response>`. If none is found it returns `null` and the caller
