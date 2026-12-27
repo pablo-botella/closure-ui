@@ -203,29 +203,30 @@
 <pre>&lt;target-closure name="edit-user" group-behavior="combine-sections"&gt;
   &lt;closure-template name="save"&gt;
     &lt;template-url url="/api/users/save" method="POST"
-                  send-behavior="fetch" ct-role="save"
+                  send-behavior="fetch"
+                  ct-role="save"
                   response-target-id="save-result"&gt;&lt;/template-url&gt;
     &lt;template-section section="profile" standalone-inputs&gt;&lt;/template-section&gt;
     &lt;template-section section="prefs"   name="prefs"&gt;&lt;/template-section&gt;
     &lt;template-field name="origin" value="demo"&gt;&lt;/template-field&gt;
     &lt;template-dirty-clean result="ok" templates="save"&gt;&lt;/template-dirty-clean&gt;
     &lt;template-response-fail type="no-response"&gt;
-      &lt;p&gt;Connection error&lt;/p&gt;
+      &lt;p&gt;⚠ No server available: the POST to /api/users/save failed (expected in this offline demo).&lt;/p&gt;
     &lt;/template-response-fail&gt;
   &lt;/closure-template&gt;
 
-  &lt;h3&gt;Profile &lt;span dirty-show="show"&gt;●&lt;/span&gt;&lt;/h3&gt;
+  &lt;h3&gt;Profile &lt;span dirty-show="show" title="There are unsaved changes"&gt;●&lt;/span&gt;&lt;/h3&gt;
 
   &lt;form closure section="profile"&gt;
-    &lt;input type="text" name="name"&gt;
-    &lt;input type="text" name="email"&gt;
+    &lt;p&gt;&lt;label&gt;Name &lt;input type="text" name="name" value="Ana"&gt;&lt;/label&gt;&lt;/p&gt;
+    &lt;p&gt;&lt;label&gt;Email &lt;input type="text" name="email" value="ana@example.com"&gt;&lt;/label&gt;&lt;/p&gt;
   &lt;/form&gt;
 
   &lt;form closure section="prefs"&gt;
-    &lt;input type="text" name="language"&gt;
+    &lt;p&gt;&lt;label&gt;Language &lt;input type="text" name="language" value="en"&gt;&lt;/label&gt;&lt;/p&gt;
   &lt;/form&gt;
 
-  &lt;closure-btn ct-role="save" icon="💾" class="primary"&gt;Save&lt;/closure-btn&gt;
+  &lt;closure-btn ct-role="save" icon="💾" class="primary" width="160"&gt;Save&lt;/closure-btn&gt;
 
   &lt;div id="save-result"&gt;&lt;/div&gt;
 &lt;/target-closure&gt;</pre>

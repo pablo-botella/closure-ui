@@ -432,8 +432,9 @@ function closureFlushForced(el) {
 // itself — a dot is a dot. It is the `pattern` of the storage and cookie
 // directives of ClosureResponse and of <signal-event>. Compared character by
 // character, never through a regular expression: a pattern has nothing to
-// escape and cannot be invalid. (For anything else those directives take a
-// `regex`.)
+// escape and cannot be invalid. A character is one UTF-16 unit. (For anything
+// else only the remove-*-storage directives of ClosureResponse take a
+// `regex`: the cookie directive and <signal-event> have none.)
 function closureWildMatch(pattern, text) {
   pattern = String(pattern);
   text = String(text);
@@ -5549,27 +5550,27 @@ class StatusButtons extends HTMLElement {
     }
 
     // MODE 2: Need grid
-    // Calculate best columns: fit in available width, minimize huecos
+    // Calculate best columns: fit in available width, with the fewest empty cells
     var maxCols = Math.max(1, Math.floor((containerW + gap) / (maxBtnW + gap)));
     if (maxCols > n) maxCols = n;
 
-    // Find cols with least huecos; on tie prefer more cols
+    // Find cols with the fewest empty cells; on tie prefer more cols
     var cols = 1;
-    var bestHuecos = n; // worst case: 1 col, 0 huecos but check anyway
+    var fewestEmpty = n; // worst case: 1 col, 0 empty cells but check anyway
     for (var tryC = 1; tryC <= maxCols; tryC++) {
       var tryRows = Math.ceil(n / tryC);
-      var tryH = (tryC * tryRows) - n;
-      if (tryH < bestHuecos || (tryH === bestHuecos && tryC > cols)) {
-        bestHuecos = tryH;
+      var tryEmpty = (tryC * tryRows) - n;
+      if (tryEmpty < fewestEmpty || (tryEmpty === fewestEmpty && tryC > cols)) {
+        fewestEmpty = tryEmpty;
         cols = tryC;
       }
     }
     var rows = Math.ceil(n / cols);
-    var huecos = (cols * rows) - n;
+    var emptyCells = (cols * rows) - n;
 
     // Find stretch candidate by priority
     var stretchIdx = -1;
-    if (huecos > 0) {
+    if (emptyCells > 0) {
       stretchIdx = n - 1; // default: last button
       var bestPriority = Infinity;
       for (var i = 0; i < n; i++) {
@@ -5578,14 +5579,14 @@ class StatusButtons extends HTMLElement {
         if (isNaN(p)) p = 999; // `|| 999` would turn priority 0 into 999
         if (p >= bestPriority) continue;
         // Check: can this button stretch without creating extra rows?
-        // It stretches by taking `huecos` extra cells in its row.
+        // It stretches by taking `emptyCells` extra cells in its row.
         // Items after it shift down. New total rows must not increase.
         var rowOfBtn = Math.floor(i / cols);
         var posInRow = i % cols;
         var itemsAfter = n - i - 1;
-        var colsUsedByBtnRow = posInRow + 1 + huecos; // btn takes extra
+        var colsUsedByBtnRow = posInRow + 1 + emptyCells; // btn takes extra
         if (colsUsedByBtnRow > cols) continue; // can't fit stretch in this row
-        var remainingCells = (cols * rows) - (i + 1 + huecos); // cells left after stretched btn
+        var remainingCells = (cols * rows) - (i + 1 + emptyCells); // cells left after stretched btn
         if (itemsAfter > remainingCells) continue; // would need extra row
         bestPriority = p;
         stretchIdx = i;
@@ -5595,8 +5596,8 @@ class StatusButtons extends HTMLElement {
     // Build layout with stretch
     var layout = [];
     var colSpans = {}; // index -> colspan
-    if (stretchIdx >= 0 && huecos > 0) {
-      colSpans[stretchIdx] = 1 + huecos;
+    if (stretchIdx >= 0 && emptyCells > 0) {
+      colSpans[stretchIdx] = 1 + emptyCells;
     }
 
     var col = 0;

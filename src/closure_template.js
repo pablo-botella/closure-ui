@@ -23,7 +23,7 @@ native `<form enctype="multipart/form-data">` outside the closure flow.
 | Attribute | Description |
 |---|---|
 | `name="x"`                | template identity (matched by `closure-btn`'s `closure-template` attr) |
-| `send-behavior="x"`       | `submit` (default) \| `submit-xform` \| `fetch` \| `fetch-json` \| `fetch-xform` |
+| `send-behavior="x"`       | `submit` (default) \| `fetch` \| `fetch-json`. `submit-xform` and `fetch-xform` are other names of `submit` and `fetch`: both send the fields form-encoded |
 | `parse="closure-response"`| pipe a successful response through `ClosureResponse`: the directives and sections of its `<closure-response>` are run |
 | `delegate-response`       | the template does not interpret the response: it goes as it came to the lightbox or target of `response-*`, which interpret it themselves |
 
@@ -39,7 +39,9 @@ enctype that produces a JSON body via form submit.
 > URL-encodes or JSON-stringifies it), so an `<input type="file">` is
 > serialized like any other field: the server receives the literal string
 > `"[object File]"` as its value — never the file contents. That value is
-> a reliable sentinel for "no real file was sent". Use a native
+> a reliable sentinel for "no real file was sent". In a section packaged as
+> JSON (`<template-section name>`) the file is `{}` instead
+> (`{"photo":{}}`). Use a native
 > `<form enctype="multipart/form-data">` outside the closure flow for
 > actual uploads.
 
@@ -218,9 +220,13 @@ Elements inside it are filled from the failure:
 
 ### `<template-lock-dirty>` / `<template-dirty-clean>`
 
-Declarative dirty-state automation. Run after a request completes to
-mark or clean the closure's dirty templates without code — see
-*Dirty-state automation* in `<target-closure>`.
+Declarative dirty-state automation, each at its own moment.
+`<template-lock-dirty>` does nothing when a request is sent or answered: it
+is looked at when the page is about to be left, and makes the browser ask
+while the closure has unsaved changes. `<template-dirty-clean>` acts when a
+request of its template ends in a `fetch*` mode, with a response or without
+one: it cleans the dirty state of the closure when its `result` says so.
+Their attributes are in *Dirty-state automation* in `<target-closure>`.
 
 ## Public methods
 

@@ -112,6 +112,12 @@ the list; a name that is not listed goes as the DOM holds it.
 whenever they build their fields, so it holds for both ways of sending:
 through a `<closure-template>` and through `free` / `url`.
 
+Nobody else reads it. The `data-*` of every other element that sends them go
+as the DOM holds them, in lower case: `<closure-select>`, `<dash-nav-item>`,
+`<grid-key>`, `<signal-event>`, `<closure-lazy-iframe>`,
+`<session-keep-alive>` — and the buttons a `<closure-data-grid>` makes from
+the `<closure-btn>` and `<closure-btn-item>` of its definition.
+
 ## `closure-ui-flush="forced"` — do not wait for a frame
 
 Some components put part of their work off to the next frame of the
@@ -600,8 +606,9 @@ function closureFlushForced(el) {
 // itself — a dot is a dot. It is the `pattern` of the storage and cookie
 // directives of ClosureResponse and of <signal-event>. Compared character by
 // character, never through a regular expression: a pattern has nothing to
-// escape and cannot be invalid. (For anything else those directives take a
-// `regex`.)
+// escape and cannot be invalid. A character is one UTF-16 unit. (For anything
+// else only the remove-*-storage directives of ClosureResponse take a
+// `regex`: the cookie directive and <signal-event> have none.)
 function closureWildMatch(pattern, text) {
   pattern = String(pattern);
   text = String(text);

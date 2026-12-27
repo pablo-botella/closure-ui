@@ -38,7 +38,7 @@ go run .
   <grid-col name="name"   label="Name" width="30%"></grid-col>
   <grid-col name="city"   label="City" width="20%"></grid-col>
   <grid-col name="role"   label="Role"></grid-col>
-  <grid-col name="active" label="Active" type="bool" width="80"></grid-col>
+  <grid-col name="active" label="Active" width="80"></grid-col>
   <grid-col-pk>id</grid-col-pk>
 
   <query-definition url="/api/people" method="POST">
@@ -52,7 +52,7 @@ go run .
 
 <pre>&lt;closure-data-grid id="peopleGrid" page-size="10"&gt;
   &lt;grid-col name="id" label="ID" align="right"&gt;&lt;/grid-col&gt;
-  &lt;grid-col name="active" label="Active" type="bool"&gt;&lt;/grid-col&gt;
+  &lt;grid-col name="active" label="Active"&gt;&lt;/grid-col&gt;
   ...
   &lt;query-definition url="/api/people" method="POST"&gt;
     &lt;query-param name="offset" bind="grid.offset"&gt;&lt;/query-param&gt;
@@ -85,7 +85,7 @@ go run .
   <grid-col name="name"   label="Name" width="30%"></grid-col>
   <grid-col name="city"   label="City" width="20%"></grid-col>
   <grid-col name="role"   label="Role"></grid-col>
-  <grid-col name="active" label="Active" type="bool" width="80"></grid-col>
+  <grid-col name="active" label="Active" width="80"></grid-col>
   <grid-col-pk>id</grid-col-pk>
 
   <query-definition url="/api/people" method="POST">

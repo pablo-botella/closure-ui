@@ -57,8 +57,10 @@ Attributes on `<closure-response-section>`:
 
 ## Where the response content lands
 
-Directives always run first. *Content* placement then depends on the `sections`
-attribute of `<closure-response>`:
+Directives run first, in the order they are written. *Content* placement then
+depends on the `sections` attribute of `<closure-response>` (a `delay` among
+the directives changes that order — see *The order of a response with a
+`delay`* below):
 
 | You want… | Markup |
 |---|---|
@@ -77,6 +79,26 @@ at its own target(s). **Without it**, the leftover HTML is written into the
 > (no leftover content) leaves an empty body — so the container's `innerHTML`
 > becomes `""` and the current container is **wiped**. Add `sections` whenever a
 > response should run directives without replacing anything.
+
+### The order of a response with a `delay`
+
+The directives run in order **up to the first `delay`**. There the queue
+stops and, without waiting, the content is placed: the sections, or the
+leftover HTML that goes into the `<target-closure>`. The directives written
+after the `delay` run when it ends, if the closure is still in the page.
+
+```html
+<closure-response>
+  <response-item type="add-class" target-id="order" key="saved"></response-item>
+  <response-item type="delay" ms="2000"></response-item>
+  <response-item type="redirect" url="/orders/"></response-item>
+</closure-response>
+<p>Order saved. Back to the list in a moment…</p>
+```
+
+The class is added and the message is written at once — the `delay` does not
+hold the content back — and two seconds later the browser goes to
+`/orders/`.
 
 ## `<response-item>` types
 
@@ -158,16 +180,22 @@ closes through the component, so `lb-close` fires with `action: "server"`),
 ### Storage
 `set-local-storage` / `set-session-storage` (`key`, `value`),
 `remove-local-storage` / `remove-session-storage`
-(by `key`, `pattern="ab*c"` wildcard, or `regex`),
+(by `key`, by one `pattern="ab*c"` wildcard, or by `regex`),
 `clear-local-storage` / `clear-session-storage`,
 `set-cookie` (`key`, `value`, `path`, `max-age`, `secure`, `same-site`),
-`remove-cookie` (`key` or `pattern` wildcard, optional `path`).
+`remove-cookie` (`key` or one `pattern` wildcard, optional `path`).
 
 A `pattern` is a wildcard, kept simple on purpose: `*` is any run of
 characters, `?` is exactly one, and every other character is itself — the
-dot of `pattern="cart.*"` is a dot. It must match the whole name. For
-anything a wildcard cannot say, `remove-*-storage` takes a `regex`, a regular
-expression used as written.
+dot of `pattern="cart.*"` is a dot. It must match the whole name. "One
+character" is one UTF-16 unit, so an emoji takes two `?`. A directive takes
+**one** pattern: a comma is one more character of it, not a separator (the
+lists are those of `<signal-event>`).
+
+For anything a wildcard cannot say, `remove-*-storage` takes a `regex`, a
+regular expression used as written (it matches anywhere in the name unless
+it is anchored). `remove-cookie` has no `regex`. Of `key`, `pattern` and
+`regex`, the first one present is the one used.
 
 ### Events
 `dispatch-event` (`event="name"`, all `data-*` go to `detail`),
@@ -177,7 +205,8 @@ expression used as written.
 `reset-form`, `submit-form`, `focus` (focuses first target).
 
 ### Timing
-`delay` (`ms="N"` — pauses the queue for N milliseconds),
+`delay` (`ms="N"` — pauses the queue of directives for N milliseconds; the
+content of the response does not wait for it),
 `auto-redirect` (`url`, `ms`).
 
 ### Closure
@@ -186,6 +215,11 @@ expression used as written.
 `execute-template` (`closure-template`, `ct-role`; every `data-*` of the item is sent as a field of the
 request, section-less, like a button's `data-*` — the directive twin of the `execute-template` event a
 `<signal-event>` dispatches at a `<closure-template>`).
+
+`clean-dirty` is the word of the server: it always cleans the closures it
+targets, also when something was edited while the request was on its way.
+The automatic clean of a `<template-dirty-clean>` does not — see
+`<target-closure>`.
 
 ## Behaviour
 
@@ -202,7 +236,11 @@ request, section-less, like a button's `data-*` — the directive twin of the `e
 
 > **Note:** the queue executes synchronously **except** for `type="delay"`,
 > which yields via `setTimeout` and resumes the rest of the queue in the
-> callback. Subsequent items therefore run after the delay.
+> callback. Subsequent items therefore run after the delay. The content of
+> the response does not wait: the sections are placed, and the leftover HTML
+> handed over, as soon as the queue stops at the first `delay` — see *The
+> order of a response with a `delay`*. A `delay` with no `ms`, or with
+> `ms="0"`, pauses nothing.
 >
 > When it resumes, the queue is **dropped if the owning closure was detached
 > during the pause** (e.g. its container was replaced by a newer response), so a

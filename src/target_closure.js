@@ -55,7 +55,10 @@ its tree.
 > `multipart/form-data`), so **binary file uploads are not transported**.
 > An `<input type="file">` is serialized like any other field, so the
 > server receives the literal string `"[object File]"` as its value (a
-> reliable "no real file" sentinel), never the contents. Use a plain
+> reliable "no real file" sentinel), never the contents. A `<form closure>`
+> sent through a `<closure-template>` carries no file either: there it is
+> `"[object File]"` too, or `{}` in a section packaged as JSON
+> (`<template-section name>`). Use a plain
 > native `<form enctype="multipart/form-data">` (no `closure` attribute,
 > capture off) for file uploads.
 
@@ -245,17 +248,19 @@ source is left alone (it submits by itself).
 
 | Element | Purpose |
 |---|---|
-| `<template-lock-dirty>` (inside a `<closure-template>`)   | control beforeunload blocking and per-role dirty filters |
-| `<template-dirty-clean>` (inside a `<closure-template>`)  | declare when the dirty flag is cleared (on `result="ok"` or `result="always"`) and which templates to clean (`"*"` or `"a,b"`) |
+| `<template-lock-dirty>` (inside a `<closure-template>`)   | ask before the page is left while the closure has unsaved changes |
+| `<template-dirty-clean>` (inside a `<closure-template>`)  | declare when the dirty flag is cleared (on `result="ok"`, which is also what a missing `result` means, or `result="always"`) and which templates to clean (`"*"` or `"a,b"`; without `templates`, every template of the closure) |
 
 `<template-lock-dirty>` accepts:
 
 | Attribute | Description |
 |---|---|
-| `block-unload`     | hook `beforeunload` to confirm navigation when dirty |
-| `message="x"`      | message text (browsers usually ignore custom strings now, but the prompt fires) |
-| `ct-role="x"`      | only block when this role's template is dirty |
-| `ignore`           | explicitly do **not** block for this role |
+| `block-unload`     | the browser asks before the page is left (`beforeunload`) while the closure is dirty |
+| `ignore`           | this lock does not count: a `block-unload` that carries it asks nothing |
+
+The page asks when the closure is dirty — any of its templates — and one of
+its templates holds a `<template-lock-dirty block-unload>` without `ignore`.
+The text of the question is the browser's.
 
 > **Note — what `<template-dirty-clean>` cleans.** It runs when the response
 > of its template arrives. A request that got no response (the network
@@ -263,7 +268,8 @@ source is left alone (it submits by itself).
 > does not. And it cleans what was dirty **when the request was sent**: if
 > something of the closure is edited while the request is on its way, the
 > clean of that response is not done — the closure stays dirty, and
-> `block-unload` goes on asking.
+> `block-unload` goes on asking. A `clean-dirty` directive in a response is
+> another thing: it is the word of the server, and it always cleans.
 
 ## Example
 
@@ -284,7 +290,6 @@ source is left alone (it submits by itself).
 
   <btn-grid>
     <closure-btn ct-role="save" class="primary">Save</closure-btn>
-    <closure-btn ct-role="cancel">Cancel</closure-btn>
   </btn-grid>
 
   <span dirty-show="show">●</span>

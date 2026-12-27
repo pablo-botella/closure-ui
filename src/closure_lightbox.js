@@ -19,7 +19,7 @@ control title and open/close declaratively.
 
 | Method | Description |
 |---|---|
-| `open({ title?, content?, buttons? })`        | open dialog; optionally set title, content, footer buttons |
+| `open({ title?, content?, buttons? })`        | open the dialog; every option can be left out — see *`open()` options* |
 | `close(action?)`                              | close with the given `action` (default `"close"`) |
 | `setTitle(html)`                              | replace the title (HTML allowed) |
 | `setContent(html)`                            | replace the body (routes through the inner closure when present) |
@@ -27,6 +27,26 @@ control title and open/close declaratively.
 | `showError(html)`                             | set body + open; fires cancelable `lb-error` first. Returns `true`/`false` like `showResponse` |
 | **static** `MsgAlert(msg, title?)`            | spawn a one-OK alert lightbox; auto-removes on close |
 | **static** `MsgConfirm(msg, title?)`          | spawn an OK/Cancel lightbox; resolves a Promise → `true` (OK) / `false` |
+
+### `open()` options
+
+| Option | Effect |
+|---|---|
+| `title`   | the title, written as **text** (`setTitle()` takes HTML). Without it the title stays as it was |
+| `content` | the content, as HTML: it takes the place of what the lightbox showed. It is written as it is: a `<closure-response>` in it is not processed — no directive of it runs and no `<lightbox-response-item>` is attended. `setContent()` and `showResponse()` process it, in a lightbox that holds a `<target-closure>` |
+| `buttons` | a list of `{ label, action, primary }`, one button each, in a footer. A click closes the lightbox with `action` — or, when the button has none, with its `label` in lower case — so `lb-close` tells which one was pressed. `primary` paints the button as the main one. Without `buttons` there is no footer |
+
+```js
+lightbox.addEventListener('lb-close', e => console.log(e.detail.action));
+lightbox.open({
+  title: 'Leave the kitchen?',
+  content: '<p>The soup is still on the stove.</p>',
+  buttons: [
+    { label: 'Stay', action: 'stay', primary: true },
+    { label: 'Leave' }                      // closes with "leave"
+  ]
+});
+```
 
 ## Events
 

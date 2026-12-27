@@ -105,8 +105,8 @@ Consumed for styling the inner anchor (every value falls back if unset):
 
 | Variable | Default | Description |
 |---|---|---|
-| `--form-btn-host-display`   | `block`              | host `display` |
-| `--form-btn-min-height`     | `100px`              | host minimum height |
+| `--form-btn-host-display`   | `inline-block`       | host `display` |
+| `--form-btn-min-height`     | `0`                  | host minimum height |
 | `--form-btn-padding`        | `10px 20px`          | inner padding |
 | `--form-btn-font-size`      | `14px`               | label font size |
 | `--form-btn-radius`         | `6px`                | border radius |

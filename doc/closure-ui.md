@@ -154,6 +154,7 @@
 - [`<closure-data-grid>`](#closure-data-grid)
   - [Data sources](#data-sources)
   - [Children (configuration)](#children-configuration)
+  - [Dynamic mode: the request and the answer](#dynamic-mode-the-request-and-the-answer)
   - [Sizing attributes](#sizing-attributes)
   - [Keyboard attributes](#keyboard-attributes)
   - [Master/detail](#masterdetail)
@@ -374,6 +375,12 @@ the list; a name that is not listed goes as the DOM holds it.
 whenever they build their fields, so it holds for both ways of sending:
 through a `<closure-template>` and through `free` / `url`.
 
+Nobody else reads it. The `data-*` of every other element that sends them go
+as the DOM holds them, in lower case: `<closure-select>`, `<dash-nav-item>`,
+`<grid-key>`, `<signal-event>`, `<closure-lazy-iframe>`,
+`<session-keep-alive>` — and the buttons a `<closure-data-grid>` makes from
+the `<closure-btn>` and `<closure-btn-item>` of its definition.
+
 ## `closure-ui-flush="forced"` — do not wait for a frame
 
 Some components put part of their work off to the next frame of the
@@ -461,7 +468,7 @@ family is browser storage (see *Directives*).
 | `no-cancel` | **special cases** — with `delay`, keep the timer running even if the node is removed (opts out of cancel-on-disconnect; the signal then fires from a detached node) |
 | `data-*`    | every `data-*` becomes a key of `event.detail`, with the `data-` prefix stripped; the key keeps its original kebab-case. The storage `set` directives write the same pairs |
 | `key="a,b"` | (`*-storage-clear`) the keys to remove, comma-separated; required |
-| `pattern="a*,b?"` | (`*-storage-clear-wild`) wildcard patterns of the keys to remove, comma-separated: `*` is any run, `?` one character and every other character itself; each must match the whole key |
+| `pattern="a*,b?"` | (`*-storage-clear-wild`) wildcard patterns of the keys to remove, comma-separated: `*` is any run, `?` one character (one UTF-16 unit: an emoji takes two) and every other character itself; each must match the whole key. There is no `regex` here |
 | `url="x"` | (`redirect`) where to navigate |
 | `history="push\|replace"` | (`redirect`) `push` (default) adds a history entry (`location.assign`); `replace` substitutes the current one (`location.replace`), so the page that carried the signal is gone from the history |
 | `if-ss="a,b"` / `if-ls="a,b"` | run only when every listed key exists in sessionStorage / localStorage; otherwise the element does nothing (no directive, no event) and removes itself silently |
@@ -580,7 +587,10 @@ injected by buttons, with the live storage and event log.
 > at once and the event is dispatched when the bundle has ended loading,
 > so it reaches a component of the page (`target-id`): an
 > `execute-template` at a template runs it. The node is removed after its
-> event, and the events keep the order of the signals. Nothing is put off
+> event, and the events keep the order of the signals. So, while the
+> bundle loads, the directive of a signal that comes later in the page runs
+> **before** the event of an earlier one: every directive first, in order,
+> and then the events, in order, when the load ends. Nothing is put off
 > for a signal that arrives later, or with the bundle in `<head>`.
 
 > **Note:** by default the event is dispatched on `document` — the emitter
@@ -1324,8 +1334,10 @@ Attributes on `<closure-response-section>`:
 
 ## Where the response content lands
 
-Directives always run first. *Content* placement then depends on the `sections`
-attribute of `<closure-response>`:
+Directives run first, in the order they are written. *Content* placement then
+depends on the `sections` attribute of `<closure-response>` (a `delay` among
+the directives changes that order — see *The order of a response with a
+`delay`* below):
 
 | You want… | Markup |
 |---|---|
@@ -1344,6 +1356,26 @@ at its own target(s). **Without it**, the leftover HTML is written into the
 > (no leftover content) leaves an empty body — so the container's `innerHTML`
 > becomes `""` and the current container is **wiped**. Add `sections` whenever a
 > response should run directives without replacing anything.
+
+### The order of a response with a `delay`
+
+The directives run in order **up to the first `delay`**. There the queue
+stops and, without waiting, the content is placed: the sections, or the
+leftover HTML that goes into the `<target-closure>`. The directives written
+after the `delay` run when it ends, if the closure is still in the page.
+
+```html
+<closure-response>
+  <response-item type="add-class" target-id="order" key="saved"></response-item>
+  <response-item type="delay" ms="2000"></response-item>
+  <response-item type="redirect" url="/orders/"></response-item>
+</closure-response>
+<p>Order saved. Back to the list in a moment…</p>
+```
+
+The class is added and the message is written at once — the `delay` does not
+hold the content back — and two seconds later the browser goes to
+`/orders/`.
 
 ## `<response-item>` types
 
@@ -1425,16 +1457,22 @@ closes through the component, so `lb-close` fires with `action: "server"`),
 ### Storage
 `set-local-storage` / `set-session-storage` (`key`, `value`),
 `remove-local-storage` / `remove-session-storage`
-(by `key`, `pattern="ab*c"` wildcard, or `regex`),
+(by `key`, by one `pattern="ab*c"` wildcard, or by `regex`),
 `clear-local-storage` / `clear-session-storage`,
 `set-cookie` (`key`, `value`, `path`, `max-age`, `secure`, `same-site`),
-`remove-cookie` (`key` or `pattern` wildcard, optional `path`).
+`remove-cookie` (`key` or one `pattern` wildcard, optional `path`).
 
 A `pattern` is a wildcard, kept simple on purpose: `*` is any run of
 characters, `?` is exactly one, and every other character is itself — the
-dot of `pattern="cart.*"` is a dot. It must match the whole name. For
-anything a wildcard cannot say, `remove-*-storage` takes a `regex`, a regular
-expression used as written.
+dot of `pattern="cart.*"` is a dot. It must match the whole name. "One
+character" is one UTF-16 unit, so an emoji takes two `?`. A directive takes
+**one** pattern: a comma is one more character of it, not a separator (the
+lists are those of `<signal-event>`).
+
+For anything a wildcard cannot say, `remove-*-storage` takes a `regex`, a
+regular expression used as written (it matches anywhere in the name unless
+it is anchored). `remove-cookie` has no `regex`. Of `key`, `pattern` and
+`regex`, the first one present is the one used.
 
 ### Events
 `dispatch-event` (`event="name"`, all `data-*` go to `detail`),
@@ -1444,7 +1482,8 @@ expression used as written.
 `reset-form`, `submit-form`, `focus` (focuses first target).
 
 ### Timing
-`delay` (`ms="N"` — pauses the queue for N milliseconds),
+`delay` (`ms="N"` — pauses the queue of directives for N milliseconds; the
+content of the response does not wait for it),
 `auto-redirect` (`url`, `ms`).
 
 ### Closure
@@ -1453,6 +1492,11 @@ expression used as written.
 `execute-template` (`closure-template`, `ct-role`; every `data-*` of the item is sent as a field of the
 request, section-less, like a button's `data-*` — the directive twin of the `execute-template` event a
 `<signal-event>` dispatches at a `<closure-template>`).
+
+`clean-dirty` is the word of the server: it always cleans the closures it
+targets, also when something was edited while the request was on its way.
+The automatic clean of a `<template-dirty-clean>` does not — see
+`<target-closure>`.
 
 ## Behaviour
 
@@ -1469,7 +1513,11 @@ request, section-less, like a button's `data-*` — the directive twin of the `e
 
 > **Note:** the queue executes synchronously **except** for `type="delay"`,
 > which yields via `setTimeout` and resumes the rest of the queue in the
-> callback. Subsequent items therefore run after the delay.
+> callback. Subsequent items therefore run after the delay. The content of
+> the response does not wait: the sections are placed, and the leftover HTML
+> handed over, as soon as the queue stops at the first `delay` — see *The
+> order of a response with a `delay`*. A `delay` with no `ms`, or with
+> `ms="0"`, pauses nothing.
 >
 > When it resumes, the queue is **dropped if the owning closure was detached
 > during the pause** (e.g. its container was replaced by a newer response), so a
@@ -1591,7 +1639,10 @@ its tree.
 > `multipart/form-data`), so **binary file uploads are not transported**.
 > An `<input type="file">` is serialized like any other field, so the
 > server receives the literal string `"[object File]"` as its value (a
-> reliable "no real file" sentinel), never the contents. Use a plain
+> reliable "no real file" sentinel), never the contents. A `<form closure>`
+> sent through a `<closure-template>` carries no file either: there it is
+> `"[object File]"` too, or `{}` in a section packaged as JSON
+> (`<template-section name>`). Use a plain
 > native `<form enctype="multipart/form-data">` (no `closure` attribute,
 > capture off) for file uploads.
 
@@ -1781,17 +1832,19 @@ source is left alone (it submits by itself).
 
 | Element | Purpose |
 |---|---|
-| `<template-lock-dirty>` (inside a `<closure-template>`)   | control beforeunload blocking and per-role dirty filters |
-| `<template-dirty-clean>` (inside a `<closure-template>`)  | declare when the dirty flag is cleared (on `result="ok"` or `result="always"`) and which templates to clean (`"*"` or `"a,b"`) |
+| `<template-lock-dirty>` (inside a `<closure-template>`)   | ask before the page is left while the closure has unsaved changes |
+| `<template-dirty-clean>` (inside a `<closure-template>`)  | declare when the dirty flag is cleared (on `result="ok"`, which is also what a missing `result` means, or `result="always"`) and which templates to clean (`"*"` or `"a,b"`; without `templates`, every template of the closure) |
 
 `<template-lock-dirty>` accepts:
 
 | Attribute | Description |
 |---|---|
-| `block-unload`     | hook `beforeunload` to confirm navigation when dirty |
-| `message="x"`      | message text (browsers usually ignore custom strings now, but the prompt fires) |
-| `ct-role="x"`      | only block when this role's template is dirty |
-| `ignore`           | explicitly do **not** block for this role |
+| `block-unload`     | the browser asks before the page is left (`beforeunload`) while the closure is dirty |
+| `ignore`           | this lock does not count: a `block-unload` that carries it asks nothing |
+
+The page asks when the closure is dirty — any of its templates — and one of
+its templates holds a `<template-lock-dirty block-unload>` without `ignore`.
+The text of the question is the browser's.
 
 > **Note — what `<template-dirty-clean>` cleans.** It runs when the response
 > of its template arrives. A request that got no response (the network
@@ -1799,7 +1852,8 @@ source is left alone (it submits by itself).
 > does not. And it cleans what was dirty **when the request was sent**: if
 > something of the closure is edited while the request is on its way, the
 > clean of that response is not done — the closure stays dirty, and
-> `block-unload` goes on asking.
+> `block-unload` goes on asking. A `clean-dirty` directive in a response is
+> another thing: it is the word of the server, and it always cleans.
 
 ## Example
 
@@ -1820,7 +1874,6 @@ source is left alone (it submits by itself).
 
   <btn-grid>
     <closure-btn ct-role="save" class="primary">Save</closure-btn>
-    <closure-btn ct-role="cancel">Cancel</closure-btn>
   </btn-grid>
 
   <span dirty-show="show">●</span>
@@ -1901,7 +1954,7 @@ native `<form enctype="multipart/form-data">` outside the closure flow.
 | Attribute | Description |
 |---|---|
 | `name="x"`                | template identity (matched by `closure-btn`'s `closure-template` attr) |
-| `send-behavior="x"`       | `submit` (default) \| `submit-xform` \| `fetch` \| `fetch-json` \| `fetch-xform` |
+| `send-behavior="x"`       | `submit` (default) \| `fetch` \| `fetch-json`. `submit-xform` and `fetch-xform` are other names of `submit` and `fetch`: both send the fields form-encoded |
 | `parse="closure-response"`| pipe a successful response through `ClosureResponse`: the directives and sections of its `<closure-response>` are run |
 | `delegate-response`       | the template does not interpret the response: it goes as it came to the lightbox or target of `response-*`, which interpret it themselves |
 
@@ -1917,7 +1970,9 @@ enctype that produces a JSON body via form submit.
 > URL-encodes or JSON-stringifies it), so an `<input type="file">` is
 > serialized like any other field: the server receives the literal string
 > `"[object File]"` as its value — never the file contents. That value is
-> a reliable sentinel for "no real file was sent". Use a native
+> a reliable sentinel for "no real file was sent". In a section packaged as
+> JSON (`<template-section name>`) the file is `{}` instead
+> (`{"photo":{}}`). Use a native
 > `<form enctype="multipart/form-data">` outside the closure flow for
 > actual uploads.
 
@@ -2096,9 +2151,13 @@ Elements inside it are filled from the failure:
 
 ### `<template-lock-dirty>` / `<template-dirty-clean>`
 
-Declarative dirty-state automation. Run after a request completes to
-mark or clean the closure's dirty templates without code — see
-*Dirty-state automation* in `<target-closure>`.
+Declarative dirty-state automation, each at its own moment.
+`<template-lock-dirty>` does nothing when a request is sent or answered: it
+is looked at when the page is about to be left, and makes the browser ask
+while the closure has unsaved changes. `<template-dirty-clean>` acts when a
+request of its template ends in a `fetch*` mode, with a response or without
+one: it cleans the dirty state of the closure when its `result` says so.
+Their attributes are in *Dirty-state automation* in `<target-closure>`.
 
 ## Public methods
 
@@ -2307,8 +2366,8 @@ Consumed for styling the inner anchor (every value falls back if unset):
 
 | Variable | Default | Description |
 |---|---|---|
-| `--form-btn-host-display`   | `block`              | host `display` |
-| `--form-btn-min-height`     | `100px`              | host minimum height |
+| `--form-btn-host-display`   | `inline-block`       | host `display` |
+| `--form-btn-min-height`     | `0`                  | host minimum height |
 | `--form-btn-padding`        | `10px 20px`          | inner padding |
 | `--form-btn-font-size`      | `14px`               | label font size |
 | `--form-btn-radius`         | `6px`                | border radius |
@@ -2583,7 +2642,7 @@ control title and open/close declaratively.
 
 | Method | Description |
 |---|---|
-| `open({ title?, content?, buttons? })`        | open dialog; optionally set title, content, footer buttons |
+| `open({ title?, content?, buttons? })`        | open the dialog; every option can be left out — see *`open()` options* |
 | `close(action?)`                              | close with the given `action` (default `"close"`) |
 | `setTitle(html)`                              | replace the title (HTML allowed) |
 | `setContent(html)`                            | replace the body (routes through the inner closure when present) |
@@ -2591,6 +2650,26 @@ control title and open/close declaratively.
 | `showError(html)`                             | set body + open; fires cancelable `lb-error` first. Returns `true`/`false` like `showResponse` |
 | **static** `MsgAlert(msg, title?)`            | spawn a one-OK alert lightbox; auto-removes on close |
 | **static** `MsgConfirm(msg, title?)`          | spawn an OK/Cancel lightbox; resolves a Promise → `true` (OK) / `false` |
+
+### `open()` options
+
+| Option | Effect |
+|---|---|
+| `title`   | the title, written as **text** (`setTitle()` takes HTML). Without it the title stays as it was |
+| `content` | the content, as HTML: it takes the place of what the lightbox showed. It is written as it is: a `<closure-response>` in it is not processed — no directive of it runs and no `<lightbox-response-item>` is attended. `setContent()` and `showResponse()` process it, in a lightbox that holds a `<target-closure>` |
+| `buttons` | a list of `{ label, action, primary }`, one button each, in a footer. A click closes the lightbox with `action` — or, when the button has none, with its `label` in lower case — so `lb-close` tells which one was pressed. `primary` paints the button as the main one. Without `buttons` there is no footer |
+
+```js
+lightbox.addEventListener('lb-close', e => console.log(e.detail.action));
+lightbox.open({
+  title: 'Leave the kitchen?',
+  content: '<p>The soup is still on the stove.</p>',
+  buttons: [
+    { label: 'Stay', action: 'stay', primary: true },
+    { label: 'Leave' }                      // closes with "leave"
+  ]
+});
+```
 
 ## Events
 
@@ -3585,7 +3664,9 @@ library.
 | **Dynamic** | a `<query-definition url="…">` child (with optional `<query-param>` mappings) declares the request; refresh on demand |
 
 Dynamic requests expect JSON by default. Set `response="g-row"` on
-`<query-definition>` when the server returns `<g-row>` fragments.
+`<query-definition>` when the server returns `<g-row>` fragments. What
+the grid sends and what it expects back is in *Dynamic mode: the request
+and the answer*.
 
 ## Children (configuration)
 
@@ -3601,9 +3682,107 @@ Dynamic requests expect JSON by default. Set `response="g-row"` on
 | `<query-param>`     | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`   | markup rendered when the result set is empty |
 | `<on-fetch-error>`  | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` — see *Behaviour* |
-| `<filter-preset>`   | apply a predefined filter set to the grid |
 
 (See [child elements](#closure-data-grid-children) below for details.)
+
+## Dynamic mode: the request and the answer
+
+A grid with a `<query-definition>` asks a server for its rows, one page at
+a time: when it starts, when the user goes to another page, when its filter
+changes and at every `refresh()`.
+
+### The request
+
+| On `<query-definition>` | Description |
+|---|---|
+| `url="x"`      | where the request goes |
+| `method="x"`   | `POST` (default) or `GET` |
+| `response="x"` | the format of the answer: `json` (default) or `g-row` |
+| `name="single-row"` | makes it the query that asks for one row — see *Refreshing one row from the server*. With any other name, or none, it is the query for pages |
+| `target="x"`   | with `filter="navigate"`: the window the navigation opens in (default: this one) |
+
+Each `<query-param>` inside it is one field of the request:
+
+| On `<query-param>` | Description |
+|---|---|
+| `name="x"`  | the name of the field |
+| `value="x"` | a fixed value |
+| `bind="x"`  | a value the grid works out when it sends the request, from the list below. Looked at only when there is no `value` |
+
+| `bind` | Value |
+|---|---|
+| `grid.offset`    | the absolute index of the first row of the page asked for: `0`, then the page size, twice the page size… |
+| `grid.limit`     | the page size: how many rows to send |
+| `grid.page`      | the number of the page asked for, from `1` |
+| `grid.page_size` | the page size, the same as `grid.limit` |
+| `grid.goto_id`   | the `goto` of `refresh({ goto })`. It goes with that request only |
+| `filter.<field>` | the value of that field of the filter — the one a `<closure-filter-bar>` applies, or the `detail-key` of a detail grid. A list of several values goes separated by commas |
+| `row.<field>`    | in the `single-row` query: that field of the row asked for |
+| `master.row.<field>` | that field of the current row of the master grid (`detail-of`) |
+| `<gridId>.row.<field>` | that field of the current row of the grid with that id |
+
+A field with no value — a filter with nothing in it, a row that lacks the
+field, no `goto` — is not sent. With `GET` the fields go in the query
+string, added to the one the url already has; with any other method they go
+in the body, as `application/x-www-form-urlencoded`.
+
+### The answer, as JSON
+
+```json
+{
+  "result": { "total": 57, "offset": 20, "select_index": 3 },
+  "data": [
+    { "id": 21, "username": "basil" },
+    { "id": 22, "username": "sage" }
+  ]
+}
+```
+
+| Member | Description |
+|---|---|
+| `data` | the rows of the page: one object per row, a member per field. Missing: no rows |
+| `result.total` | how many rows there are in all, with the filter applied: the grid counts its pages from it. Missing, or `0`: the number of rows of `data`, which makes a single page |
+| `result.offset` | the absolute index of the first row of `data`. The grid takes its page from it, so the server can answer with another page than the one asked for — the one that holds the row of a `goto`. Missing: the page the grid asked for |
+| `result.select_index` | the row of `data` to make the current one, from `0`. Missing, or negative: the one the grid takes by itself — the first one after `refresh()` or a filter |
+| `result.eof` | read, and nothing is done with it today: the pages are counted from `total` |
+| `result.remove` | in the answer of the `single-row` query: the row leaves the list — see *Refreshing one row from the server* |
+| `error` | a text: the rows could not be had. It is shown in the place of the rows, unless there is an `<on-fetch-error>` |
+
+An HTTP status of error is an error too, whatever the body: its text is the
+`error` of a JSON body, or `HTTP 500`. See *when the rows cannot be had* in
+*Behaviour*.
+
+### The answer, as `<g-row>` markup
+
+With `response="g-row"` the answer is the rows, written as in an inline
+grid, and a `<query-result>` next to them carries what `result` carries in
+JSON:
+
+```html
+<query-result total="57" offset="20" select-index="3"></query-result>
+<g-row><g-col name="id">21</g-col><g-col name="username">basil</g-col></g-row>
+<g-row><g-col name="id">22</g-col><g-col name="username">sage</g-col></g-row>
+```
+
+| On `<query-result>` | Is |
+|---|---|
+| `total`, `offset` | `result.total`, `result.offset` |
+| `select-index`    | `result.select_index` |
+| `eof`, `remove`   | `result.eof`, `result.remove`: true when the attribute is there, unless its value is `false` |
+
+This format has no place for `error`: an error is told with the HTTP
+status.
+
+### The `filter` attribute
+
+It says what the grid does when its filter changes — the `filter-change` of
+a `<closure-filter-bar>`, or another row of its master:
+
+| `filter` | Effect |
+|---|---|
+| `fetch`    | asks the server again, from the first page, with the new values in the `filter.<field>` fields. The default of a grid with a `<query-definition>` |
+| `local`    | filters the rows it has; nothing is asked. The default of a grid with no `<query-definition>` |
+| `navigate` | sends the fields of the query to its `url` as a form: the browser goes to the answer, in the window of `target` |
 
 ## Sizing attributes
 
@@ -4105,17 +4284,23 @@ the selected row.
 ## Cell buttons
 
 Columns with `type="btn"` render one or more `<closure-btn>` definitions
-inside each row. The `bind` attribute still provides action payload
-fields. These optional attributes control per-row presentation:
+inside each row. They are definitions: the grid reads the attributes below
+from each one and paints a button of its own in every row. A click on it
+selects its row and runs the action with that row.
 
-| Attribute | Description |
+| On the `<closure-btn>` | Description |
 |---|---|
+| its content | the visible text of the button |
+| `icon="x"` | icon, before the text |
+| `title="x"` | tooltip. Without it: the `label`, else `data-action` |
+| `label="x"` | feeds the tooltip only; the visible text is the content |
+| `mode`, `url`, `bind`, `event`, `target-id`, `data-*` | what the button does with its row, as on a `<grid-key>` — see *Keyboard shortcuts* |
 | `show-bind="field"` | render the button only when `row[field]` is truthy and not `0` |
-| `label-bind="field"` | visible button label from `row[field]` |
-| `icon-bind="field"` | icon from `row[field]` |
+| `label-bind="field"` | the visible text from `row[field]`, instead of the content |
+| `icon-bind="field"` | icon from `row[field]`, instead of `icon` |
 | `title-bind="field"` | tooltip from `row[field]` |
 | `width="x"` | fixed generated button width (`28` means `28px`; CSS lengths pass through) |
-| `plain` / `plain-buttons` | render without the compact button frame |
+| `plain` | render without the compact button frame. `plain-buttons` on the `<grid-col>` does it for every button of the column |
 | `disabled` | the button is painted disabled and does nothing. Read as on `<closure-btn>`: `disabled`, `disabled="disabled"` or `disabled="true"` |
 
 When a `type="btn"` column has no explicit `grid-col width`, any
@@ -4146,8 +4331,8 @@ against the selected row. An item whose definition says `disabled` is painted
 disabled and cannot be chosen (`disabled`, `disabled="disabled"` or
 `disabled="true"`, as on the buttons of a cell).
 
-(For reference, `<grid-col type="…">` accepts `bool`, `btn`, `tags` and
-`actions`; omit `type` for a plain text cell.)
+(For reference, `<grid-col type="…">` accepts `btn`, `tags` and `actions`;
+omit `type` for a plain text cell.)
 
 ## Tag columns
 
@@ -4183,8 +4368,16 @@ right-hand record counter, and `side="right"` renders after the counter
 and built-in refresh button. If `side` is omitted, `right` is used.
 
 Footer buttons are declared with `<closure-btn>` and execute against the
-currently selected row. A `<closure-btn disabled>` gives a disabled button,
-which does nothing (`disabled`, `disabled="disabled"` or `disabled="true"`):
+currently selected row. As in a cell, they are definitions the grid reads:
+
+| On the `<closure-btn>` | Description |
+|---|---|
+| `label="x"` | the visible text of the button. Without it: the content of the `<closure-btn>` |
+| `icon="x"` | icon, before the text |
+| `title="x"` | tooltip. Without it: the visible text, else `data-action` |
+| `width="x"` | fixed button width (`28` means `28px`; CSS lengths pass through) |
+| `mode`, `url`, `bind`, `event`, `target-id`, `data-*` | what the button does with the selected row, as on a `<grid-key>` — see *Keyboard shortcuts* |
+| `disabled` | the button is painted disabled and does nothing (`disabled`, `disabled="disabled"` or `disabled="true"`) |
 
 ```html
 <closure-data-grid id="daysGrid" page-size="10">
@@ -4205,7 +4398,7 @@ which does nothing (`disabled`, `disabled="disabled"` or `disabled="true"`):
 <closure-data-grid id="users">
   <grid-col name="username" label="User" width="20%"></grid-col>
   <grid-col name="role"     label="Role" width="15%" map-data-id="role-map"></grid-col>
-  <grid-col name="active"   label="Status" width="10%" type="bool"></grid-col>
+  <grid-col name="active"   label="Status" width="10%"></grid-col>
   <grid-col-pk>username</grid-col-pk>
 
   <query-definition url="/admin/users.json"></query-definition>
@@ -4231,7 +4424,8 @@ behaviour of centering that column. Use `align="left"`,
 
 For content-sized columns, add `auto-fit` to the grid. In this mode,
 columns without `fill` are measured from their header/body text and the
-column marked with `fill` receives the remaining horizontal space.
+column marked with `fill` receives the remaining horizontal space. The text
+of `<on-no-results>` is not measured: it is a notice, not a row of data.
 
 ```html
 <closure-data-grid id="periods" page-size="all" auto-fit>
@@ -4296,7 +4490,7 @@ effect because sizing is calculated per column, not per cell.
 > checkbox field with nothing chosen), leaves out no row, and its
 > `<query-param>` is not sent.
 
-> **Note:** with `auto-page-size`, the grid measures its body and
+> **Note:** with `page-size="auto"`, the grid measures its body and
 > picks a `pageSize` that fills the viewport without overflow on first
 > render. Manual `<grid-layout page-size="N">` always wins.
 >
@@ -4318,10 +4512,6 @@ effect because sizing is calculated per column, not per cell.
 > always forces `window` (the box is physically bounded, so it owns the
 > scroll). Set `scroll` explicitly — on the host or via `<grid-layout>` —
 > to override the inference.
-
-> **Note:** `<filter-preset>` lets the markup expose one-click filter
-> sets that the consumer can wire to buttons; the preset writes back
-> through the filter bar so the chips visually update.
 
 ---
 
@@ -4345,11 +4535,11 @@ trivial implementation and are always loaded as a set.
 | `<g-row>`            | one row of inline data (contains `<g-col>` cells) |
 | `<g-col>`            | one cell inside `<g-row>`; `name="…"` matches a `<grid-col>` |
 | `<g-detail>`         | nested detail rows inside a `<g-row>`; `name="…"` becomes an array field |
-| `<query-definition>` | dynamic-mode endpoint: `url`, default headers / params. With `name="single-row"`, the query that asks for one row |
+| `<query-definition>` | dynamic-mode endpoint: `url`, `method`, `response`, `target` and its `<query-param>` fields. With `name="single-row"`, the query that asks for one row |
 | `<query-param>`      | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`    | markup rendered when the grid has no rows |
 | `<on-fetch-error>`   | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` |
-| `<filter-preset>`    | predefined filter set the grid can apply via UI |
+| `<filter-preset>`    | one-click filter set consumed by `<closure-filter-bar>` |
 | `<filter-set-value-btn>` | quick value button consumed by `<closure-filter-bar>` |
 
 ## Example
@@ -4653,6 +4843,7 @@ Two visual modes:
 | Attribute | Description |
 |---|---|
 | `name="x"`              | tree name (used in paths and as the form field name) |
+| `label="x"`             | in the collapsed mode: the root label shown with the three buttons, and the title of the dialog that *Custom* opens. Without it: the `name` |
 | `src="id"`              | id of an element whose `textContent` is parsed as JSON to seed the initial values: a list of `[path, v, vt]`, or an object by sections (`{ "name": [[path, v, vt], …] }`), of which the tree takes the part under its own `name`. Without it, the `src` of the enclosing `<closure-checkbox-group>` |
 | `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `branch-name="omit"`    | leave the tree name out of the paths (`/<item>/…` instead of `/<name>/<item>/…`); default `include`. Also inherited from the enclosing `<closure-checkbox-group>` |

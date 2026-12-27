@@ -31,7 +31,7 @@ family is browser storage (see *Directives*).
 | `no-cancel` | **special cases** — with `delay`, keep the timer running even if the node is removed (opts out of cancel-on-disconnect; the signal then fires from a detached node) |
 | `data-*`    | every `data-*` becomes a key of `event.detail`, with the `data-` prefix stripped; the key keeps its original kebab-case. The storage `set` directives write the same pairs |
 | `key="a,b"` | (`*-storage-clear`) the keys to remove, comma-separated; required |
-| `pattern="a*,b?"` | (`*-storage-clear-wild`) wildcard patterns of the keys to remove, comma-separated: `*` is any run, `?` one character and every other character itself; each must match the whole key |
+| `pattern="a*,b?"` | (`*-storage-clear-wild`) wildcard patterns of the keys to remove, comma-separated: `*` is any run, `?` one character (one UTF-16 unit: an emoji takes two) and every other character itself; each must match the whole key. There is no `regex` here |
 | `url="x"` | (`redirect`) where to navigate |
 | `history="push\|replace"` | (`redirect`) `push` (default) adds a history entry (`location.assign`); `replace` substitutes the current one (`location.replace`), so the page that carried the signal is gone from the history |
 | `if-ss="a,b"` / `if-ls="a,b"` | run only when every listed key exists in sessionStorage / localStorage; otherwise the element does nothing (no directive, no event) and removes itself silently |
@@ -150,7 +150,10 @@ injected by buttons, with the live storage and event log.
 > at once and the event is dispatched when the bundle has ended loading,
 > so it reaches a component of the page (`target-id`): an
 > `execute-template` at a template runs it. The node is removed after its
-> event, and the events keep the order of the signals. Nothing is put off
+> event, and the events keep the order of the signals. So, while the
+> bundle loads, the directive of a signal that comes later in the page runs
+> **before** the event of an earlier one: every directive first, in order,
+> and then the events, in order, when the load ends. Nothing is put off
 > for a signal that arrives later, or with the bundle in `<head>`.
 
 > **Note:** by default the event is dispatched on `document` — the emitter

@@ -19,11 +19,11 @@ trivial implementation and are always loaded as a set.
 | `<g-row>`            | one row of inline data (contains `<g-col>` cells) |
 | `<g-col>`            | one cell inside `<g-row>`; `name="…"` matches a `<grid-col>` |
 | `<g-detail>`         | nested detail rows inside a `<g-row>`; `name="…"` becomes an array field |
-| `<query-definition>` | dynamic-mode endpoint: `url`, default headers / params. With `name="single-row"`, the query that asks for one row |
+| `<query-definition>` | dynamic-mode endpoint: `url`, `method`, `response`, `target` and its `<query-param>` fields. With `name="single-row"`, the query that asks for one row |
 | `<query-param>`      | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`    | markup rendered when the grid has no rows |
 | `<on-fetch-error>`   | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` |
-| `<filter-preset>`    | predefined filter set the grid can apply via UI |
+| `<filter-preset>`    | one-click filter set consumed by `<closure-filter-bar>` |
 | `<filter-set-value-btn>` | quick value button consumed by `<closure-filter-bar>` |
 
 ## Example

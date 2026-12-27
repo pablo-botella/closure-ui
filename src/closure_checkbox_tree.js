@@ -30,6 +30,7 @@ Two visual modes:
 | Attribute | Description |
 |---|---|
 | `name="x"`              | tree name (used in paths and as the form field name) |
+| `label="x"`             | in the collapsed mode: the root label shown with the three buttons, and the title of the dialog that *Custom* opens. Without it: the `name` |
 | `src="id"`              | id of an element whose `textContent` is parsed as JSON to seed the initial values: a list of `[path, v, vt]`, or an object by sections (`{ "name": [[path, v, vt], …] }`), of which the tree takes the part under its own `name`. Without it, the `src` of the enclosing `<closure-checkbox-group>` |
 | `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `branch-name="omit"`    | leave the tree name out of the paths (`/<item>/…` instead of `/<name>/<item>/…`); default `include`. Also inherited from the enclosing `<closure-checkbox-group>` |

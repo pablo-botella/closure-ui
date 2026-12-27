@@ -28,7 +28,9 @@ library.
 | **Dynamic** | a `<query-definition url="…">` child (with optional `<query-param>` mappings) declares the request; refresh on demand |
 
 Dynamic requests expect JSON by default. Set `response="g-row"` on
-`<query-definition>` when the server returns `<g-row>` fragments.
+`<query-definition>` when the server returns `<g-row>` fragments. What
+the grid sends and what it expects back is in *Dynamic mode: the request
+and the answer*.
 
 ## Children (configuration)
 
@@ -44,9 +46,107 @@ Dynamic requests expect JSON by default. Set `response="g-row"` on
 | `<query-param>`     | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`   | markup rendered when the result set is empty |
 | `<on-fetch-error>`  | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` — see *Behaviour* |
-| `<filter-preset>`   | apply a predefined filter set to the grid |
 
 (See [child elements](#closure-data-grid-children) below for details.)
+
+## Dynamic mode: the request and the answer
+
+A grid with a `<query-definition>` asks a server for its rows, one page at
+a time: when it starts, when the user goes to another page, when its filter
+changes and at every `refresh()`.
+
+### The request
+
+| On `<query-definition>` | Description |
+|---|---|
+| `url="x"`      | where the request goes |
+| `method="x"`   | `POST` (default) or `GET` |
+| `response="x"` | the format of the answer: `json` (default) or `g-row` |
+| `name="single-row"` | makes it the query that asks for one row — see *Refreshing one row from the server*. With any other name, or none, it is the query for pages |
+| `target="x"`   | with `filter="navigate"`: the window the navigation opens in (default: this one) |
+
+Each `<query-param>` inside it is one field of the request:
+
+| On `<query-param>` | Description |
+|---|---|
+| `name="x"`  | the name of the field |
+| `value="x"` | a fixed value |
+| `bind="x"`  | a value the grid works out when it sends the request, from the list below. Looked at only when there is no `value` |
+
+| `bind` | Value |
+|---|---|
+| `grid.offset`    | the absolute index of the first row of the page asked for: `0`, then the page size, twice the page size… |
+| `grid.limit`     | the page size: how many rows to send |
+| `grid.page`      | the number of the page asked for, from `1` |
+| `grid.page_size` | the page size, the same as `grid.limit` |
+| `grid.goto_id`   | the `goto` of `refresh({ goto })`. It goes with that request only |
+| `filter.<field>` | the value of that field of the filter — the one a `<closure-filter-bar>` applies, or the `detail-key` of a detail grid. A list of several values goes separated by commas |
+| `row.<field>`    | in the `single-row` query: that field of the row asked for |
+| `master.row.<field>` | that field of the current row of the master grid (`detail-of`) |
+| `<gridId>.row.<field>` | that field of the current row of the grid with that id |
+
+A field with no value — a filter with nothing in it, a row that lacks the
+field, no `goto` — is not sent. With `GET` the fields go in the query
+string, added to the one the url already has; with any other method they go
+in the body, as `application/x-www-form-urlencoded`.
+
+### The answer, as JSON
+
+```json
+{
+  "result": { "total": 57, "offset": 20, "select_index": 3 },
+  "data": [
+    { "id": 21, "username": "basil" },
+    { "id": 22, "username": "sage" }
+  ]
+}
+```
+
+| Member | Description |
+|---|---|
+| `data` | the rows of the page: one object per row, a member per field. Missing: no rows |
+| `result.total` | how many rows there are in all, with the filter applied: the grid counts its pages from it. Missing, or `0`: the number of rows of `data`, which makes a single page |
+| `result.offset` | the absolute index of the first row of `data`. The grid takes its page from it, so the server can answer with another page than the one asked for — the one that holds the row of a `goto`. Missing: the page the grid asked for |
+| `result.select_index` | the row of `data` to make the current one, from `0`. Missing, or negative: the one the grid takes by itself — the first one after `refresh()` or a filter |
+| `result.eof` | read, and nothing is done with it today: the pages are counted from `total` |
+| `result.remove` | in the answer of the `single-row` query: the row leaves the list — see *Refreshing one row from the server* |
+| `error` | a text: the rows could not be had. It is shown in the place of the rows, unless there is an `<on-fetch-error>` |
+
+An HTTP status of error is an error too, whatever the body: its text is the
+`error` of a JSON body, or `HTTP 500`. See *when the rows cannot be had* in
+*Behaviour*.
+
+### The answer, as `<g-row>` markup
+
+With `response="g-row"` the answer is the rows, written as in an inline
+grid, and a `<query-result>` next to them carries what `result` carries in
+JSON:
+
+```html
+<query-result total="57" offset="20" select-index="3"></query-result>
+<g-row><g-col name="id">21</g-col><g-col name="username">basil</g-col></g-row>
+<g-row><g-col name="id">22</g-col><g-col name="username">sage</g-col></g-row>
+```
+
+| On `<query-result>` | Is |
+|---|---|
+| `total`, `offset` | `result.total`, `result.offset` |
+| `select-index`    | `result.select_index` |
+| `eof`, `remove`   | `result.eof`, `result.remove`: true when the attribute is there, unless its value is `false` |
+
+This format has no place for `error`: an error is told with the HTTP
+status.
+
+### The `filter` attribute
+
+It says what the grid does when its filter changes — the `filter-change` of
+a `<closure-filter-bar>`, or another row of its master:
+
+| `filter` | Effect |
+|---|---|
+| `fetch`    | asks the server again, from the first page, with the new values in the `filter.<field>` fields. The default of a grid with a `<query-definition>` |
+| `local`    | filters the rows it has; nothing is asked. The default of a grid with no `<query-definition>` |
+| `navigate` | sends the fields of the query to its `url` as a form: the browser goes to the answer, in the window of `target` |
 
 ## Sizing attributes
 
@@ -548,17 +648,23 @@ the selected row.
 ## Cell buttons
 
 Columns with `type="btn"` render one or more `<closure-btn>` definitions
-inside each row. The `bind` attribute still provides action payload
-fields. These optional attributes control per-row presentation:
+inside each row. They are definitions: the grid reads the attributes below
+from each one and paints a button of its own in every row. A click on it
+selects its row and runs the action with that row.
 
-| Attribute | Description |
+| On the `<closure-btn>` | Description |
 |---|---|
+| its content | the visible text of the button |
+| `icon="x"` | icon, before the text |
+| `title="x"` | tooltip. Without it: the `label`, else `data-action` |
+| `label="x"` | feeds the tooltip only; the visible text is the content |
+| `mode`, `url`, `bind`, `event`, `target-id`, `data-*` | what the button does with its row, as on a `<grid-key>` — see *Keyboard shortcuts* |
 | `show-bind="field"` | render the button only when `row[field]` is truthy and not `0` |
-| `label-bind="field"` | visible button label from `row[field]` |
-| `icon-bind="field"` | icon from `row[field]` |
+| `label-bind="field"` | the visible text from `row[field]`, instead of the content |
+| `icon-bind="field"` | icon from `row[field]`, instead of `icon` |
 | `title-bind="field"` | tooltip from `row[field]` |
 | `width="x"` | fixed generated button width (`28` means `28px`; CSS lengths pass through) |
-| `plain` / `plain-buttons` | render without the compact button frame |
+| `plain` | render without the compact button frame. `plain-buttons` on the `<grid-col>` does it for every button of the column |
 | `disabled` | the button is painted disabled and does nothing. Read as on `<closure-btn>`: `disabled`, `disabled="disabled"` or `disabled="true"` |
 
 When a `type="btn"` column has no explicit `grid-col width`, any
@@ -589,8 +695,8 @@ against the selected row. An item whose definition says `disabled` is painted
 disabled and cannot be chosen (`disabled`, `disabled="disabled"` or
 `disabled="true"`, as on the buttons of a cell).
 
-(For reference, `<grid-col type="…">` accepts `bool`, `btn`, `tags` and
-`actions`; omit `type` for a plain text cell.)
+(For reference, `<grid-col type="…">` accepts `btn`, `tags` and `actions`;
+omit `type` for a plain text cell.)
 
 ## Tag columns
 
@@ -626,8 +732,16 @@ right-hand record counter, and `side="right"` renders after the counter
 and built-in refresh button. If `side` is omitted, `right` is used.
 
 Footer buttons are declared with `<closure-btn>` and execute against the
-currently selected row. A `<closure-btn disabled>` gives a disabled button,
-which does nothing (`disabled`, `disabled="disabled"` or `disabled="true"`):
+currently selected row. As in a cell, they are definitions the grid reads:
+
+| On the `<closure-btn>` | Description |
+|---|---|
+| `label="x"` | the visible text of the button. Without it: the content of the `<closure-btn>` |
+| `icon="x"` | icon, before the text |
+| `title="x"` | tooltip. Without it: the visible text, else `data-action` |
+| `width="x"` | fixed button width (`28` means `28px`; CSS lengths pass through) |
+| `mode`, `url`, `bind`, `event`, `target-id`, `data-*` | what the button does with the selected row, as on a `<grid-key>` — see *Keyboard shortcuts* |
+| `disabled` | the button is painted disabled and does nothing (`disabled`, `disabled="disabled"` or `disabled="true"`) |
 
 ```html
 <closure-data-grid id="daysGrid" page-size="10">
@@ -648,7 +762,7 @@ which does nothing (`disabled`, `disabled="disabled"` or `disabled="true"`):
 <closure-data-grid id="users">
   <grid-col name="username" label="User" width="20%"></grid-col>
   <grid-col name="role"     label="Role" width="15%" map-data-id="role-map"></grid-col>
-  <grid-col name="active"   label="Status" width="10%" type="bool"></grid-col>
+  <grid-col name="active"   label="Status" width="10%"></grid-col>
   <grid-col-pk>username</grid-col-pk>
 
   <query-definition url="/admin/users.json"></query-definition>
@@ -674,7 +788,8 @@ behaviour of centering that column. Use `align="left"`,
 
 For content-sized columns, add `auto-fit` to the grid. In this mode,
 columns without `fill` are measured from their header/body text and the
-column marked with `fill` receives the remaining horizontal space.
+column marked with `fill` receives the remaining horizontal space. The text
+of `<on-no-results>` is not measured: it is a notice, not a row of data.
 
 ```html
 <closure-data-grid id="periods" page-size="all" auto-fit>
@@ -739,7 +854,7 @@ effect because sizing is calculated per column, not per cell.
 > checkbox field with nothing chosen), leaves out no row, and its
 > `<query-param>` is not sent.
 
-> **Note:** with `auto-page-size`, the grid measures its body and
+> **Note:** with `page-size="auto"`, the grid measures its body and
 > picks a `pageSize` that fills the viewport without overflow on first
 > render. Manual `<grid-layout page-size="N">` always wins.
 >
@@ -761,10 +876,6 @@ effect because sizing is calculated per column, not per cell.
 > always forces `window` (the box is physically bounded, so it owns the
 > scroll). Set `scroll` explicitly — on the host or via `<grid-layout>` —
 > to override the inference.
-
-> **Note:** `<filter-preset>` lets the markup expose one-click filter
-> sets that the consumer can wire to buttons; the preset writes back
-> through the filter bar so the chips visually update.
 
 ---
 %%>*/
