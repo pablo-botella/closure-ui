@@ -28,9 +28,10 @@
   controls show up in the footer.</p>
 
 <blockquote><p>⌨ <strong>Keyboard navigation:</strong> click the grid to focus it;
-  the ↑/↓ arrow keys move the <em>focused</em> row (<code>row-focus</code> event),
-  <kbd>Enter</kbd> promotes it to <em>selected</em> (<code>row-select</code> event), and
-  <kbd>PageUp</kbd>/<kbd>PageDown</kbd> change page. This grid uses the default
+  the ↑/↓ arrow keys move the current row — a <code>row-focus</code> event for each
+  row while the key is down, and one <code>row-select</code> event when it is
+  released — and <kbd>PageUp</kbd>/<kbd>PageDown</kbd> change page. <kbd>Enter</kbd>
+  does nothing by itself: it is free for a <code>&lt;grid-key&gt;</code>. This grid uses the default
   <strong>continuous</strong> scroll disposition, so the mouse wheel scrolls the
   page normally; see <a href="#scroll-modes">scroll modes</a> below for the
   <code>window</code> disposition where the wheel flips pages instead.</p></blockquote>

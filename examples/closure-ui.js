@@ -6946,10 +6946,13 @@ class ClosureDataGrid extends HTMLElement {
   // kept down (a repetition) goes on by itself where the rows are all here.
   // In a dynamic grid it asks the server for nothing (key-hold="stop", the
   // default) or for one page at a time (key-hold="page"): none while one is
-  // on its way, and the key goes on from the page that comes.
+  // on its way, and the key goes on from the page that comes. Ctrl+Home and
+  // Ctrl+End kept down ask for nothing with either: the first press went
+  // there, and there is nowhere left to go.
   _keyPage(dir, repeat) {
     if (repeat && this._isDynamic &&
-        ((this.getAttribute('key-hold') || '').toLowerCase() !== 'page' || this._fetching)) return;
+        (dir === 'first' || dir === 'last' ||
+         (this.getAttribute('key-hold') || '').toLowerCase() !== 'page' || this._fetching)) return;
     this._goPage(dir, true);
   }
 
@@ -7854,6 +7857,10 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   _executeAction(actionDef) {
+    // The key that moved to this row may still be down, its row-select owed:
+    // it is said now, so whoever follows row-select knows the row before the
+    // action uses it
+    this._sayOwedSelect();
     const row = this.selectedRow;
     const mode = actionDef.mode || 'navigate';
     const url = actionDef.url || '';

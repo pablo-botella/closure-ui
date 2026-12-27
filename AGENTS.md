@@ -3238,7 +3238,9 @@ through.
 
 The `row-select` the keyboard owes for a key that is still down is also
 said, without waiting for the key, when the focus leaves the grid or the
-window loses it. A click says its own, and then nothing is owed.
+window loses it, and before a shortcut or a footer button acts on the row:
+whoever follows `row-select` knows the row before the action uses it. A
+click says its own, and then nothing is owed.
 
 Whatever puts a row there without the keyboard — the first paint,
 `refresh()`, a filter, the page buttons of the footer, the mouse wheel —
@@ -3277,9 +3279,12 @@ page by itself. In a dynamic grid the next page has to be asked for:
 | the key kept down, `key-hold="stop"` (default) | stops there: **while a key is kept down the grid asks the server for nothing**. Release the key and press it again to go on |
 | the key kept down, `key-hold="page"` | goes on, one page at a time: it asks for the next page, asks for no other one while that page is on its way, and goes on from it when it comes |
 
-The same holds going up from the first row, and for Page Up / Page Down
-and Ctrl+Home / Ctrl+End: a new press asks for its page, and the key kept
-down follows `key-hold`. `key-hold` is independent of `select-on`.
+The same holds going up from the first row, and for Page Up / Page Down: a
+new press asks for its page, and the key kept down follows `key-hold`.
+Ctrl+Home and Ctrl+End ask for their page on a new press only: kept down
+they ask for nothing, whatever `key-hold` says — the first press went
+there, and there is nowhere left to go. `key-hold` is independent of
+`select-on`.
 
 The `row-select` of a page the keyboard asked for comes when the key is
 released, if it is still down when the page is painted; otherwise, when
