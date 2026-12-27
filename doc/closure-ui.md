@@ -2172,7 +2172,10 @@ Class variants apply built-in colours and sizes:
 
 > **Note:** Enter on the host activates the anchor; Space also activates
 > when in `menu` mode. Arrow Up/Down + Enter move focus through items;
-> Esc closes the panel.
+> Esc closes the panel. While the panel is open those keys are the
+> menu's and nobody else acts on them: a `<closure-data-grid>` the button
+> sits in does not move its rows, and Esc closes the panel only — a
+> `<closure-lightbox>` around it stays open until Esc is pressed again.
 
 > **Note:** `readonly` keeps the host laid out (visibility: hidden) so it
 > still occupies the grid cell. Use `disabled` if you want the button
@@ -3483,11 +3486,19 @@ click says its own, and then nothing is owed.
 
 Whatever puts a row there without the keyboard — the first paint,
 `refresh()`, a filter, the page buttons of the footer, the mouse wheel —
-says `row-select` at once, as a click does.
+says `row-select` at once and, when the row is another one, `row-focus`,
+as a click does. The first row a grid paints is another one: there was
+none before it.
 
 Going to another page emits `row-focus` with the row that takes the focus
 there, also when it sits in the same place of the page as the row before.
-Selecting again the row that has the focus emits no `row-focus`.
+Other data in the same place is another row too: when a filter or
+`refresh()` leaves another row where the current one was, `row-focus`
+comes with it. A dynamic grid gets its rows anew with every answer, so
+there every answer is other data, also when the record is the same one.
+`updateRow()` and `refreshRow()` change a row in place: they say
+`row-update`, not `row-focus`. Selecting again the row that has the focus
+emits no `row-focus`.
 
 `select-on="keydown"` is the special case: the keyboard says `row-select`
 at each row the key moves to, while it is down (and then `row-focus`), and
@@ -3506,6 +3517,17 @@ down asks once per row.
 > an element with editable content, a `<closure-select>` and a
 > `<credential-pwd>`. With the focus on a button, on a `<closure-btn>` or on
 > the grid itself, the keyboard moves the rows as always.
+>
+> A key that an element of the row already took is not the grid's either:
+> the grid does not act on a `keydown` whose default was prevented. That is
+> how a `<fingerprint-hands>` keeps its arrows, a `<closure-btn>` its Enter
+> and space, and an open `<closure-btn menu>` its arrows, Enter and Escape —
+> and how any component of the page can keep a key: by calling
+> `preventDefault()` on it. In a card, Enter on a `<button>`, a link or a
+> `<summary>`, and space on a `<button>` or a `<summary>`, press that
+> element instead of running a `<grid-key>`. A grid inside a row of another
+> one has its own keyboard: with the focus in it, the outer grid does not
+> act.
 
 ### A key kept down at the edge of a page
 
@@ -3520,8 +3542,8 @@ page by itself. In a dynamic grid the next page has to be asked for:
 
 The same holds going up from the first row, and for Page Up / Page Down: a
 new press asks for its page, and the key kept down follows `key-hold`.
-Ctrl+Home and Ctrl+End ask for their page on a new press only: kept down
-they ask for nothing, whatever `key-hold` says — the first press went
+Ctrl+Home and Ctrl+End act on a new press only: kept down they do nothing
+more, in any grid and whatever `key-hold` says — the first press went
 there, and there is nowhere left to go. `key-hold` is independent of
 `select-on`.
 

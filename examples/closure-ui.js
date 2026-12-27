@@ -3152,12 +3152,12 @@ class ClosureBtn extends HTMLElement {
     // (Re-)register document listeners outside the init guard so they
     // survive a disconnect/reconnect cycle (e.g. DOM re-parenting)
     document.addEventListener('click', this._boundDocClick);
-    if (this._menuKeydown) document.addEventListener('keydown', this._menuKeydown);
+    if (this._menuKeydown) document.addEventListener('keydown', this._menuKeydown, true);
   }
 
   disconnectedCallback() {
     document.removeEventListener('click', this._boundDocClick);
-    if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown);
+    if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown, true);
   }
 
   static get observedAttributes() { return ['icon', 'disabled', 'menu', 'nolabel', 'label', 'width', 'readonly']; }
@@ -3173,6 +3173,10 @@ class ClosureBtn extends HTMLElement {
     const readonly = this.hasAttribute('readonly');
     this.tabIndex = (disabled || readonly) ? -1 : 0;
     this.onkeydown = (e) => {
+      // A key that somebody already took is not this button's. The open
+      // menu takes its own first (_menuKeydown): Enter on an item must not
+      // open the menu again here.
+      if (e.defaultPrevented) return;
       // Space activates too (native <button> behaviour) — the inner <a> only
       // reacts to Enter, so a keyboard user pressing Space on a plain button
       // would otherwise get nothing (a11y).
@@ -3278,11 +3282,14 @@ class ClosureBtn extends HTMLElement {
       this.addEventListener('click', this._menuItemClick);
       // Keep a single document keydown listener per instance: remove the
       // previous one before re-rendering, and let disconnectedCallback
-      // clean it up
-      if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown);
+      // clean it up. It listens in the capture phase and prevents the
+      // default of the keys it takes — the arrows, Enter on an item and
+      // Escape — so that, while the menu is open, nobody else acts on them:
+      // not a grid the button sits in, nor a dialog that Escape would close.
+      if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown, true);
       this._menuKeydown = (e) => {
         if (!panel.classList.contains('open')) return;
-        if (e.key === 'Escape') { toggle(false); return; }
+        if (e.key === 'Escape') { e.preventDefault(); toggle(false); return; }
         const items = Array.from(this.querySelectorAll('closure-btn-item:not([disabled])'));
         if (!items.length) return;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -3300,7 +3307,7 @@ class ClosureBtn extends HTMLElement {
       };
       // While detached, disconnectedCallback already ran — let the next
       // connectedCallback re-register instead of leaking a doc listener
-      if (this.isConnected) document.addEventListener('keydown', this._menuKeydown);
+      if (this.isConnected) document.addEventListener('keydown', this._menuKeydown, true);
 
       this._panel = panel;
       this._backdrop = backdrop;
@@ -3312,7 +3319,7 @@ class ClosureBtn extends HTMLElement {
     } else {
       // Drop any leftover menu state from a previous render
       if (this._menuKeydown) {
-        document.removeEventListener('keydown', this._menuKeydown);
+        document.removeEventListener('keydown', this._menuKeydown, true);
         this._menuKeydown = null;
       }
       if (this._menuItemClick) {
@@ -5861,6 +5868,9 @@ class ClosureDataGrid extends HTMLElement {
     this._currentPage = 1;
     this._selectedIdx = 0;
     this._selectedAbs = 0;
+    // The row that was told last as the current one (see _selectRow): null
+    // while there is none
+    this._curRow = null;
     this._kbNav = false;
     // The keyboard: the navigation key that is down ('' when none), and the
     // row it moved to without saying row-select yet (see _selectRow)
@@ -6947,12 +6957,12 @@ class ClosureDataGrid extends HTMLElement {
   // In a dynamic grid it asks the server for nothing (key-hold="stop", the
   // default) or for one page at a time (key-hold="page"): none while one is
   // on its way, and the key goes on from the page that comes. Ctrl+Home and
-  // Ctrl+End kept down ask for nothing with either: the first press went
+  // Ctrl+End kept down do nothing more, in any grid: the first press went
   // there, and there is nowhere left to go.
   _keyPage(dir, repeat) {
+    if (repeat && (dir === 'first' || dir === 'last')) return;
     if (repeat && this._isDynamic &&
-        (dir === 'first' || dir === 'last' ||
-         (this.getAttribute('key-hold') || '').toLowerCase() !== 'page' || this._fetching)) return;
+        ((this.getAttribute('key-hold') || '').toLowerCase() !== 'page' || this._fetching)) return;
     this._goPage(dir, true);
   }
 
@@ -6981,11 +6991,25 @@ class ClosureDataGrid extends HTMLElement {
       pageRows = this._rows.slice(start, start + ps);
     }
 
+    // The rows are taken away: a focus that is on something of a row — a
+    // button of a card — would go with them and leave the keyboard with
+    // nobody, so the grid takes it. Not from a field: the keyboard was the
+    // field's, and what is being typed must not turn into shortcuts.
+    const act = document.activeElement;
+    if (act && act !== this && this._tbody.contains(act)) {
+      let deep = act;
+      while (deep.shadowRoot && deep.shadowRoot.activeElement) deep = deep.shadowRoot.activeElement;
+      if (!deep.isContentEditable &&
+          !deep.closest('input, textarea, select, closure-select, credential-pwd')) {
+        this.focus({ preventScroll: true });
+      }
+    }
     this._tbody.innerHTML = '';
 
     if (pageRows.length === 0) {
       this._selectedIdx = -1;
       this._selectedAbs = -1;
+      this._curRow = null;
       this._pendingFocusIdx = null;
       if (this._noResults) {
         const cell = document.createElement(this._isCard ? 'div' : 'td');
@@ -7291,15 +7315,19 @@ class ClosureDataGrid extends HTMLElement {
       rows[idx].classList.add('focused');
       const ps = this.pageSize;
       const absIdx = (this._currentPage - 1) * ps + idx;
-      // The row with the focus is another one when its place in the whole
-      // list changes, not its place in the page: the first row of the next
-      // page is another row, and row-focus says so. _selectedAbs is the place
-      // in the whole list that goes with _selectedIdx, and is set wherever
-      // _selectedIdx is.
-      const changed = this._selectedAbs !== absIdx;
+      // The current row is another one when its place in the whole list
+      // changes, not its place in the page — the first row of the next page
+      // is another row — or when that place holds another row: a filter or
+      // a refresh() left other data there. row-focus says so. _selectedAbs
+      // is the place in the whole list that goes with _selectedIdx, and is
+      // set wherever _selectedIdx is; _curRow is the row told last, null
+      // while there is none — so the first row a grid paints is another
+      // one too.
+      const rowData = this._isDynamic ? this._rows[idx] : this._rows[absIdx];
+      const changed = this._selectedAbs !== absIdx || this._curRow !== rowData;
       this._selectedIdx = idx;
       this._selectedAbs = absIdx;
-      const rowData = this._isDynamic ? this._rows[idx] : this._rows[absIdx];
+      this._curRow = rowData;
       if (byKey && this._selectWaits()) {
         // The keyboard, with the key still down: row-focus tells each row it
         // passes, and row-select is owed until the key is released
@@ -7723,7 +7751,14 @@ class ClosureDataGrid extends HTMLElement {
 
     // Keyboard
     this._onDocKeydown = e => {
-      if (!this.contains(document.activeElement) && document.activeElement !== this) return;
+      // A key that somebody already took is not the grid's: a component of
+      // a row that uses the arrows, a <closure-btn> that Enter presses, a
+      // menu that is open
+      if (e.defaultPrevented) return;
+      const act = document.activeElement;
+      if (!act || (!this.contains(act) && act !== this)) return;
+      // A grid inside a row of this one has the focus: the keys are its own
+      if (act.closest('closure-data-grid') !== this) return;
       // With the focus in a field the keyboard belongs to the field: neither
       // the navigation nor the <grid-key> bindings act. The focused element of
       // a component is looked for inside its shadow root (the <select> of a
@@ -7733,6 +7768,16 @@ class ClosureDataGrid extends HTMLElement {
       if (focused && focused.closest &&
           (focused.isContentEditable ||
            focused.closest('input, textarea, select, closure-select, credential-pwd'))) return;
+      // Enter and space on something of a card that the browser activates
+      // with that key press it: no <grid-key> runs, or its preventDefault()
+      // would leave the element out of reach of the keyboard. The buttons
+      // of the grid itself are not in a card: there the shortcut runs.
+      if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey &&
+          focused && focused.matches &&
+          focused.matches(e.key === 'Enter' ? 'button, a[href], summary' : 'button, summary')) {
+        const card = act.closest('.dg-card');
+        if (card && this.contains(card)) return;
+      }
       const rows = this._rowEls();
       if (!rows.length) return;
       const lastIdx = rows.length - 1;
@@ -7746,6 +7791,7 @@ class ClosureDataGrid extends HTMLElement {
               rows.forEach(r => r.classList.remove('focused'));
               this._selectedIdx = -1;
               this._selectedAbs = -1;
+              this._curRow = null;
               this._owedSelect = null;
               this.dispatchEvent(new CustomEvent('row-select', { detail: { row: null, index: -1 }, bubbles: true }));
               this.dispatchEvent(new CustomEvent('row-focus', { detail: { row: null, index: -1 }, bubbles: true }));
@@ -7845,7 +7891,10 @@ class ClosureDataGrid extends HTMLElement {
     this._tbody.addEventListener('dblclick', e => {
       const row = this._rowElOf(e.target);
       if (!row) return;
-      this._selectRow(this._rowEls().indexOf(row));
+      // The two clicks of a double click already chose the row: it is not
+      // chosen a third time. A dblclick alone on another row selects it.
+      const idx = this._rowEls().indexOf(row);
+      if (idx !== this._selectedIdx) this._selectRow(idx);
       for (const gk of this._keys) {
         if (gk.keys.some(k => k.includes('dblclick'))) {
           this._executeAction(gk);

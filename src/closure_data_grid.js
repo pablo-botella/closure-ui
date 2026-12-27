@@ -178,11 +178,19 @@ click says its own, and then nothing is owed.
 
 Whatever puts a row there without the keyboard — the first paint,
 `refresh()`, a filter, the page buttons of the footer, the mouse wheel —
-says `row-select` at once, as a click does.
+says `row-select` at once and, when the row is another one, `row-focus`,
+as a click does. The first row a grid paints is another one: there was
+none before it.
 
 Going to another page emits `row-focus` with the row that takes the focus
 there, also when it sits in the same place of the page as the row before.
-Selecting again the row that has the focus emits no `row-focus`.
+Other data in the same place is another row too: when a filter or
+`refresh()` leaves another row where the current one was, `row-focus`
+comes with it. A dynamic grid gets its rows anew with every answer, so
+there every answer is other data, also when the record is the same one.
+`updateRow()` and `refreshRow()` change a row in place: they say
+`row-update`, not `row-focus`. Selecting again the row that has the focus
+emits no `row-focus`.
 
 `select-on="keydown"` is the special case: the keyboard says `row-select`
 at each row the key moves to, while it is down (and then `row-focus`), and
@@ -201,6 +209,17 @@ down asks once per row.
 > an element with editable content, a `<closure-select>` and a
 > `<credential-pwd>`. With the focus on a button, on a `<closure-btn>` or on
 > the grid itself, the keyboard moves the rows as always.
+>
+> A key that an element of the row already took is not the grid's either:
+> the grid does not act on a `keydown` whose default was prevented. That is
+> how a `<fingerprint-hands>` keeps its arrows, a `<closure-btn>` its Enter
+> and space, and an open `<closure-btn menu>` its arrows, Enter and Escape —
+> and how any component of the page can keep a key: by calling
+> `preventDefault()` on it. In a card, Enter on a `<button>`, a link or a
+> `<summary>`, and space on a `<button>` or a `<summary>`, press that
+> element instead of running a `<grid-key>`. A grid inside a row of another
+> one has its own keyboard: with the focus in it, the outer grid does not
+> act.
 
 ### A key kept down at the edge of a page
 
@@ -215,8 +234,8 @@ page by itself. In a dynamic grid the next page has to be asked for:
 
 The same holds going up from the first row, and for Page Up / Page Down: a
 new press asks for its page, and the key kept down follows `key-hold`.
-Ctrl+Home and Ctrl+End ask for their page on a new press only: kept down
-they ask for nothing, whatever `key-hold` says — the first press went
+Ctrl+Home and Ctrl+End act on a new press only: kept down they do nothing
+more, in any grid and whatever `key-hold` says — the first press went
 there, and there is nowhere left to go. `key-hold` is independent of
 `select-on`.
 
@@ -817,6 +836,9 @@ class ClosureDataGrid extends HTMLElement {
     this._currentPage = 1;
     this._selectedIdx = 0;
     this._selectedAbs = 0;
+    // The row that was told last as the current one (see _selectRow): null
+    // while there is none
+    this._curRow = null;
     this._kbNav = false;
     // The keyboard: the navigation key that is down ('' when none), and the
     // row it moved to without saying row-select yet (see _selectRow)
@@ -1903,12 +1925,12 @@ class ClosureDataGrid extends HTMLElement {
   // In a dynamic grid it asks the server for nothing (key-hold="stop", the
   // default) or for one page at a time (key-hold="page"): none while one is
   // on its way, and the key goes on from the page that comes. Ctrl+Home and
-  // Ctrl+End kept down ask for nothing with either: the first press went
+  // Ctrl+End kept down do nothing more, in any grid: the first press went
   // there, and there is nowhere left to go.
   _keyPage(dir, repeat) {
+    if (repeat && (dir === 'first' || dir === 'last')) return;
     if (repeat && this._isDynamic &&
-        (dir === 'first' || dir === 'last' ||
-         (this.getAttribute('key-hold') || '').toLowerCase() !== 'page' || this._fetching)) return;
+        ((this.getAttribute('key-hold') || '').toLowerCase() !== 'page' || this._fetching)) return;
     this._goPage(dir, true);
   }
 
@@ -1937,11 +1959,25 @@ class ClosureDataGrid extends HTMLElement {
       pageRows = this._rows.slice(start, start + ps);
     }
 
+    // The rows are taken away: a focus that is on something of a row — a
+    // button of a card — would go with them and leave the keyboard with
+    // nobody, so the grid takes it. Not from a field: the keyboard was the
+    // field's, and what is being typed must not turn into shortcuts.
+    const act = document.activeElement;
+    if (act && act !== this && this._tbody.contains(act)) {
+      let deep = act;
+      while (deep.shadowRoot && deep.shadowRoot.activeElement) deep = deep.shadowRoot.activeElement;
+      if (!deep.isContentEditable &&
+          !deep.closest('input, textarea, select, closure-select, credential-pwd')) {
+        this.focus({ preventScroll: true });
+      }
+    }
     this._tbody.innerHTML = '';
 
     if (pageRows.length === 0) {
       this._selectedIdx = -1;
       this._selectedAbs = -1;
+      this._curRow = null;
       this._pendingFocusIdx = null;
       if (this._noResults) {
         const cell = document.createElement(this._isCard ? 'div' : 'td');
@@ -2247,15 +2283,19 @@ class ClosureDataGrid extends HTMLElement {
       rows[idx].classList.add('focused');
       const ps = this.pageSize;
       const absIdx = (this._currentPage - 1) * ps + idx;
-      // The row with the focus is another one when its place in the whole
-      // list changes, not its place in the page: the first row of the next
-      // page is another row, and row-focus says so. _selectedAbs is the place
-      // in the whole list that goes with _selectedIdx, and is set wherever
-      // _selectedIdx is.
-      const changed = this._selectedAbs !== absIdx;
+      // The current row is another one when its place in the whole list
+      // changes, not its place in the page — the first row of the next page
+      // is another row — or when that place holds another row: a filter or
+      // a refresh() left other data there. row-focus says so. _selectedAbs
+      // is the place in the whole list that goes with _selectedIdx, and is
+      // set wherever _selectedIdx is; _curRow is the row told last, null
+      // while there is none — so the first row a grid paints is another
+      // one too.
+      const rowData = this._isDynamic ? this._rows[idx] : this._rows[absIdx];
+      const changed = this._selectedAbs !== absIdx || this._curRow !== rowData;
       this._selectedIdx = idx;
       this._selectedAbs = absIdx;
-      const rowData = this._isDynamic ? this._rows[idx] : this._rows[absIdx];
+      this._curRow = rowData;
       if (byKey && this._selectWaits()) {
         // The keyboard, with the key still down: row-focus tells each row it
         // passes, and row-select is owed until the key is released
@@ -2679,7 +2719,14 @@ class ClosureDataGrid extends HTMLElement {
 
     // Keyboard
     this._onDocKeydown = e => {
-      if (!this.contains(document.activeElement) && document.activeElement !== this) return;
+      // A key that somebody already took is not the grid's: a component of
+      // a row that uses the arrows, a <closure-btn> that Enter presses, a
+      // menu that is open
+      if (e.defaultPrevented) return;
+      const act = document.activeElement;
+      if (!act || (!this.contains(act) && act !== this)) return;
+      // A grid inside a row of this one has the focus: the keys are its own
+      if (act.closest('closure-data-grid') !== this) return;
       // With the focus in a field the keyboard belongs to the field: neither
       // the navigation nor the <grid-key> bindings act. The focused element of
       // a component is looked for inside its shadow root (the <select> of a
@@ -2689,6 +2736,16 @@ class ClosureDataGrid extends HTMLElement {
       if (focused && focused.closest &&
           (focused.isContentEditable ||
            focused.closest('input, textarea, select, closure-select, credential-pwd'))) return;
+      // Enter and space on something of a card that the browser activates
+      // with that key press it: no <grid-key> runs, or its preventDefault()
+      // would leave the element out of reach of the keyboard. The buttons
+      // of the grid itself are not in a card: there the shortcut runs.
+      if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey &&
+          focused && focused.matches &&
+          focused.matches(e.key === 'Enter' ? 'button, a[href], summary' : 'button, summary')) {
+        const card = act.closest('.dg-card');
+        if (card && this.contains(card)) return;
+      }
       const rows = this._rowEls();
       if (!rows.length) return;
       const lastIdx = rows.length - 1;
@@ -2702,6 +2759,7 @@ class ClosureDataGrid extends HTMLElement {
               rows.forEach(r => r.classList.remove('focused'));
               this._selectedIdx = -1;
               this._selectedAbs = -1;
+              this._curRow = null;
               this._owedSelect = null;
               this.dispatchEvent(new CustomEvent('row-select', { detail: { row: null, index: -1 }, bubbles: true }));
               this.dispatchEvent(new CustomEvent('row-focus', { detail: { row: null, index: -1 }, bubbles: true }));
@@ -2801,7 +2859,10 @@ class ClosureDataGrid extends HTMLElement {
     this._tbody.addEventListener('dblclick', e => {
       const row = this._rowElOf(e.target);
       if (!row) return;
-      this._selectRow(this._rowEls().indexOf(row));
+      // The two clicks of a double click already chose the row: it is not
+      // chosen a third time. A dblclick alone on another row selects it.
+      const idx = this._rowEls().indexOf(row);
+      if (idx !== this._selectedIdx) this._selectRow(idx);
       for (const gk of this._keys) {
         if (gk.keys.some(k => k.includes('dblclick'))) {
           this._executeAction(gk);

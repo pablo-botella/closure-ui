@@ -144,7 +144,10 @@ Class variants apply built-in colours and sizes:
 
 > **Note:** Enter on the host activates the anchor; Space also activates
 > when in `menu` mode. Arrow Up/Down + Enter move focus through items;
-> Esc closes the panel.
+> Esc closes the panel. While the panel is open those keys are the
+> menu's and nobody else acts on them: a `<closure-data-grid>` the button
+> sits in does not move its rows, and Esc closes the panel only — a
+> `<closure-lightbox>` around it stays open until Esc is pressed again.
 
 > **Note:** `readonly` keeps the host laid out (visibility: hidden) so it
 > still occupies the grid cell. Use `disabled` if you want the button
@@ -290,12 +293,12 @@ class ClosureBtn extends HTMLElement {
     // (Re-)register document listeners outside the init guard so they
     // survive a disconnect/reconnect cycle (e.g. DOM re-parenting)
     document.addEventListener('click', this._boundDocClick);
-    if (this._menuKeydown) document.addEventListener('keydown', this._menuKeydown);
+    if (this._menuKeydown) document.addEventListener('keydown', this._menuKeydown, true);
   }
 
   disconnectedCallback() {
     document.removeEventListener('click', this._boundDocClick);
-    if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown);
+    if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown, true);
   }
 
   static get observedAttributes() { return ['icon', 'disabled', 'menu', 'nolabel', 'label', 'width', 'readonly']; }
@@ -311,6 +314,10 @@ class ClosureBtn extends HTMLElement {
     const readonly = this.hasAttribute('readonly');
     this.tabIndex = (disabled || readonly) ? -1 : 0;
     this.onkeydown = (e) => {
+      // A key that somebody already took is not this button's. The open
+      // menu takes its own first (_menuKeydown): Enter on an item must not
+      // open the menu again here.
+      if (e.defaultPrevented) return;
       // Space activates too (native <button> behaviour) — the inner <a> only
       // reacts to Enter, so a keyboard user pressing Space on a plain button
       // would otherwise get nothing (a11y).
@@ -416,11 +423,14 @@ class ClosureBtn extends HTMLElement {
       this.addEventListener('click', this._menuItemClick);
       // Keep a single document keydown listener per instance: remove the
       // previous one before re-rendering, and let disconnectedCallback
-      // clean it up
-      if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown);
+      // clean it up. It listens in the capture phase and prevents the
+      // default of the keys it takes — the arrows, Enter on an item and
+      // Escape — so that, while the menu is open, nobody else acts on them:
+      // not a grid the button sits in, nor a dialog that Escape would close.
+      if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown, true);
       this._menuKeydown = (e) => {
         if (!panel.classList.contains('open')) return;
-        if (e.key === 'Escape') { toggle(false); return; }
+        if (e.key === 'Escape') { e.preventDefault(); toggle(false); return; }
         const items = Array.from(this.querySelectorAll('closure-btn-item:not([disabled])'));
         if (!items.length) return;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -438,7 +448,7 @@ class ClosureBtn extends HTMLElement {
       };
       // While detached, disconnectedCallback already ran — let the next
       // connectedCallback re-register instead of leaking a doc listener
-      if (this.isConnected) document.addEventListener('keydown', this._menuKeydown);
+      if (this.isConnected) document.addEventListener('keydown', this._menuKeydown, true);
 
       this._panel = panel;
       this._backdrop = backdrop;
@@ -450,7 +460,7 @@ class ClosureBtn extends HTMLElement {
     } else {
       // Drop any leftover menu state from a previous render
       if (this._menuKeydown) {
-        document.removeEventListener('keydown', this._menuKeydown);
+        document.removeEventListener('keydown', this._menuKeydown, true);
         this._menuKeydown = null;
       }
       if (this._menuItemClick) {
