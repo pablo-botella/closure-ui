@@ -65,7 +65,7 @@ lightbox.
 
 | Event | Bubbles | Detail |
 |---|---|---|
-| `filter-change` | no | `{ field: value, … }` — a `type="checkbox"` (multi-select) field is an **array** of selected values; `select` / `text` fields are strings. (Arrays avoid the "comma = multi-select" ambiguity, so text values may contain commas.) |
+| `filter-change` | no | `{ field: value, … }` — a `type="checkbox"` (multi-select) field is an **array** of selected values, an empty one when none is selected; `select` / `text` fields are strings. (Arrays avoid the "comma = multi-select" ambiguity, so text values may contain commas.) |
 
 Fired on the configured target after Apply or after the user removes a
 chip.
@@ -74,7 +74,7 @@ chip.
 
 | Member | Description |
 |---|---|
-| `.values` (get) | current filter values, normalised the same way as the `filter-change` detail (a `type="checkbox"` field is an **array**, others are strings) |
+| `.values` (get) | current filter values, normalised the same way as the `filter-change` detail (a `type="checkbox"` field is always an **array**, others are strings) |
 | `setValues(obj)`| programmatic update; refreshes chips and dispatches `filter-change` |
 
 ## Example
@@ -118,6 +118,13 @@ chip.
 
 > **Note:** when both `options` and `map-data-id` are set, the data-map
 > wins; the inline list is only used as fallback.
+
+> **Note:** the dialog always opens with the filter that is applied — the
+> one the chips show. What is written in it and then left with Cancel, Esc
+> or the × is dropped.
+
+> **Note:** Enter in a text field of the dialog applies the filter, as the
+> Apply button does.
 
 ---
 %%>*/
@@ -219,6 +226,8 @@ class ClosureFilterBar extends HTMLElement {
         self._lb._body.innerHTML = '';
         self._lb._body.appendChild(self._filterForm);
       }
+      // What a Cancel left in the fields is a draft, not the filter
+      self._showApplied();
       self._lb.open({
         title: self.getAttribute('dialog-title') || title,
         buttons: [
@@ -240,6 +249,21 @@ class ClosureFilterBar extends HTMLElement {
       if (e.detail.action === 'apply') self._apply();
     });
     const form = document.createElement('form');
+    // The form is never sent: its submit applies the filter. A form with one
+    // text field is submitted by Enter (the page would be loaded again); with
+    // several the browser submits nothing, so Enter in a text field is taken
+    // here and does the same in both.
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      self._lb.close('apply');
+    });
+    form.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing || e.defaultPrevented) return;
+      const t = e.target;
+      if (!t || t.tagName !== 'INPUT' || t.type !== 'text') return;
+      e.preventDefault();
+      self._lb.close('apply');
+    });
 
     const body = document.createElement('div');
     body.style.cssText = 'padding:16px;display:flex;flex-direction:column;gap:12px;font-family:var(--font,sans-serif);font-size:13px;';
@@ -421,9 +445,10 @@ class ClosureFilterBar extends HTMLElement {
   _normalizedValues() {
     const out = { ...this._values };
     (this._fields || []).forEach(f => {
-      if (f.type === 'checkbox' && typeof out[f.name] === 'string' && out[f.name] !== '') {
-        out[f.name] = out[f.name].split(',');
-      }
+      if (f.type !== 'checkbox') return;
+      // always a list: with nothing chosen, an empty one
+      const v = out[f.name];
+      out[f.name] = (typeof v === 'string' && v !== '') ? v.split(',') : [];
     });
     return out;
   }
@@ -443,6 +468,17 @@ class ClosureFilterBar extends HTMLElement {
   _clearInput(input) {
     if (input.tagName === 'SELECT') input.selectedIndex = 0;
     else input.value = '';
+  }
+
+  // Puts in the fields of the dialog the values that are applied.
+  _showApplied() {
+    this._fields.forEach(f => {
+      const input = this._inputs[f.name];
+      if (!input) return;
+      const v = this._values[f.name];
+      if (v === undefined || v === '') this._clearInput(input);
+      else input.value = v;
+    });
   }
 
   setValues(obj) {

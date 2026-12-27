@@ -724,6 +724,10 @@ effect because sizing is calculated per column, not per cell.
 > **Note:** dynamic mode merges the live filter values from any paired
 > `<closure-filter-bar>` into the request. Filter changes auto-call
 > `refresh()` (resetting to page 1).
+>
+> A filter with no value is no filter: an empty text, or an empty list (a
+> checkbox field with nothing chosen), leaves out no row, and its
+> `<query-param>` is not sent.
 
 > **Note:** with `auto-page-size`, the grid measures its body and
 > picks a `pageSize` that fills the viewport without overflow on first
@@ -1064,6 +1068,9 @@ class ClosureDataGrid extends HTMLElement {
       for (const key of Object.keys(f)) {
         const val = f[key];
         if (!val) continue;
+        // A list with nothing in it is no filter: a checkbox field with
+        // nothing chosen
+        if (Array.isArray(val) && val.length === 0) continue;
         if (key === 'q') {
           const q = val.toLowerCase();
           const match = Object.values(row).some(v => String(v).toLowerCase().includes(q));
@@ -1113,7 +1120,8 @@ class ClosureDataGrid extends HTMLElement {
           const v = (this._filters || {})[key];
           /*<%% if:mockup %%>*/ console.log('[resolveParams] filter.' + key + ' =', JSON.stringify(v), 'filters=', JSON.stringify(this._filters)); /*<%% end %%>*/
           // Multi-select arrays go to the server as CSV — wire format unchanged.
-          if (v) params[p.name] = Array.isArray(v) ? v.join(',') : v;
+          // An empty one is no filter: the parameter is not sent.
+          if (v && !(Array.isArray(v) && v.length === 0)) params[p.name] = Array.isArray(v) ? v.join(',') : v;
         } else if (ns === 'row') {
           // A field of the row the query is about; it need not have a column
           const v = row ? this._readPath(row, parts.slice(1).join('.')) : undefined;

@@ -23,7 +23,7 @@ control title and open/close declaratively.
 | `close(action?)`                              | close with the given `action` (default `"close"`) |
 | `setTitle(html)`                              | replace the title (HTML allowed) |
 | `setContent(html)`                            | replace the body (routes through the inner closure when present) |
-| `showResponse(html)`                          | set body + open; fires cancelable `lb-response` first. **Returns `true` if it opened, `false` if a listener cancelled it** (so a caller that created the lightbox can remove it instead of leaking the node) |
+| `showResponse(html)`                          | set body + open; fires cancelable `lb-response` first. **Returns `true` if the response was taken, `false` if a listener cancelled it** (so a caller that created the lightbox can remove it instead of leaking the node). A response that says to close the lightbox leaves it closed — see *Behaviour* |
 | `showError(html)`                             | set body + open; fires cancelable `lb-error` first. Returns `true`/`false` like `showResponse` |
 | **static** `MsgAlert(msg, title?)`            | spawn a one-OK alert lightbox; auto-removes on close |
 | **static** `MsgConfirm(msg, title?)`          | spawn an OK/Cancel lightbox; resolves a Promise → `true` (OK) / `false` |
@@ -103,6 +103,15 @@ Consumed (with fallbacks):
 > **Note:** Esc fires the dialog's `cancel` event which the lightbox
 > intercepts and closes with `action: "cancel"`. The browser's default
 > Esc-closes-dialog behaviour is suppressed so the close path is uniform.
+
+> **Note — a response that says to close.** The content that
+> `showResponse()` / `showError()` load may itself ask to close the
+> lightbox: a `<lightbox-response-item type="close">`, or a
+> `close-lightbox` directive. The dialog is then left closed: an open one
+> is closed (`lb-close`), a closed one is not opened. The method returns
+> `true` all the same — the response was taken. It is what happens when a
+> form is saved inside the dialog, its answer goes to that same lightbox
+> (`response-lightbox-id`) and says to close it.
 
 ---
 %%>*/
@@ -294,6 +303,8 @@ class ClosureLightbox extends HTMLElement {
   }
 
   close(action) {
+    // Asked for by the content that is being loaded (_present)
+    if (this._presenting) this._closeAsked = true;
     this._clearDelay();
     this._action = action || 'close';
     // Native dialog.close() on an already-closed dialog is a spec no-op (not a
@@ -317,13 +328,32 @@ class ClosureLightbox extends HTMLElement {
       cancelable: true,
     });
     if (this.dispatchEvent(e)) {
-      this._initDom();
-      if (this._closure) this._closure.loadContent(html);
-      else this._body.innerHTML = html;
-      if (!this._dlg.open) this._dlg.showModal();
+      this._present(html);
       return true;
     }
     return false; // a listener cancelled lb-response — modal not opened
+  }
+
+  // Loads the content and shows the dialog. The content may ask to close
+  // the lightbox while it is loaded (a <lightbox-response-item type="close">,
+  // a close-lightbox directive): then the dialog is not opened — it would
+  // close and open again, or open for the first time, on a response that
+  // said to close.
+  _present(html) {
+    this._initDom();
+    var outer = this._closeAsked; // of a response this one is shown from
+    this._closeAsked = false;
+    this._presenting = (this._presenting || 0) + 1;
+    var asked;
+    try {
+      if (this._closure) this._closure.loadContent(html);
+      else this._body.innerHTML = html;
+    } finally {
+      this._presenting--;
+      asked = this._closeAsked;
+      this._closeAsked = outer;
+    }
+    if (!asked && !this._dlg.open) this._dlg.showModal();
   }
 
   showError(html) {
@@ -333,10 +363,7 @@ class ClosureLightbox extends HTMLElement {
       cancelable: true,
     });
     if (this.dispatchEvent(e)) {
-      this._initDom();
-      if (this._closure) this._closure.loadContent(html);
-      else this._body.innerHTML = html;
-      if (!this._dlg.open) this._dlg.showModal();
+      this._present(html);
       return true;
     }
     return false; // a listener cancelled lb-error — modal not opened

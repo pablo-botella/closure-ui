@@ -2286,7 +2286,7 @@ control title and open/close declaratively.
 | `close(action?)`                              | close with the given `action` (default `"close"`) |
 | `setTitle(html)`                              | replace the title (HTML allowed) |
 | `setContent(html)`                            | replace the body (routes through the inner closure when present) |
-| `showResponse(html)`                          | set body + open; fires cancelable `lb-response` first. **Returns `true` if it opened, `false` if a listener cancelled it** (so a caller that created the lightbox can remove it instead of leaking the node) |
+| `showResponse(html)`                          | set body + open; fires cancelable `lb-response` first. **Returns `true` if the response was taken, `false` if a listener cancelled it** (so a caller that created the lightbox can remove it instead of leaking the node). A response that says to close the lightbox leaves it closed — see *Behaviour* |
 | `showError(html)`                             | set body + open; fires cancelable `lb-error` first. Returns `true`/`false` like `showResponse` |
 | **static** `MsgAlert(msg, title?)`            | spawn a one-OK alert lightbox; auto-removes on close |
 | **static** `MsgConfirm(msg, title?)`          | spawn an OK/Cancel lightbox; resolves a Promise → `true` (OK) / `false` |
@@ -2366,6 +2366,15 @@ Consumed (with fallbacks):
 > **Note:** Esc fires the dialog's `cancel` event which the lightbox
 > intercepts and closes with `action: "cancel"`. The browser's default
 > Esc-closes-dialog behaviour is suppressed so the close path is uniform.
+
+> **Note — a response that says to close.** The content that
+> `showResponse()` / `showError()` load may itself ask to close the
+> lightbox: a `<lightbox-response-item type="close">`, or a
+> `close-lightbox` directive. The dialog is then left closed: an open one
+> is closed (`lb-close`), a closed one is not opened. The method returns
+> `true` all the same — the response was taken. It is what happens when a
+> form is saved inside the dialog, its answer goes to that same lightbox
+> (`response-lightbox-id`) and says to close it.
 
 ---
 
@@ -2647,6 +2656,9 @@ panel keeps its state; `refresh` re-fetches every time.
 - **`lazy`** (explicit): suppresses even the selected-item exception —
   nothing loads until a real activation.
 
+A `free` item is never fetched, `selected` or with `preload`: its `url`
+is where its form goes, not content to render.
+
 `refresh` is orthogonal and governs the **second and later**
 activations: the first render (markup or first fetch) is fresh by
 definition — `refresh` never causes a load-time refetch; it re-fetches
@@ -2658,6 +2670,16 @@ skipped, the panel shows as-is (the edit lives), and `dash-dirty-skip`
 fires — the app decides (ignore, confirm via `MsgConfirm`, or
 `closure.cleanDirty('*')` + `select(name)` to force). The next
 activation with a clean closure fetches normally.
+
+An edit begun while the answer is on its way is kept too: when the
+answer arrives the closure is looked at again and, if it is dirty, the
+answer is not rendered and `dash-dirty-skip` fires.
+
+**The last navigation wins:** two items that load into the same
+container — the default region — picked one after the other leave the
+content of the second one, whatever the order their answers arrive in.
+The answer to a request that is no longer the last one of its container
+is dropped, and so is its failure: no render, no event.
 
 **Closure responses:** rendering through a closure means
 `loadContent()`, which runs `ClosureResponse.process()` — a fetched
@@ -2705,7 +2727,7 @@ destroying state).
 | `dash-loaded` | no | no  | `{ name, url }` — a fetch was rendered |
 | `dash-toggle` | no | no  | `{ collapsed }` |
 | `dash-fetch-error` | no | yes | `{ url, error, message }` — network-level fetch failure; `preventDefault()` takes over (suppresses the declarative/built-in error rendering and the console fallback). See "Fetch failure handling" below |
-| `dash-dirty-skip` | no | no | `{ name, url }` — a (re)fetch was skipped because the target's closure is dirty (unsaved edits). Confirm + `cleanDirty()` + `select(name)` to force |
+| `dash-dirty-skip` | no | no | `{ name, url }` — a (re)fetch was skipped, or its answer was not rendered, because the target's closure is dirty (unsaved edits). Confirm + `cleanDirty()` + `select(name)` to force |
 
 **Panel events**, fired on the `<dash-panel>` element itself so inner
 content subscribes to its own ancestor without knowing names:
@@ -3007,7 +3029,8 @@ Any button-like elements. Each child can opt in to stretching with:
 ## Behaviour
 
 > **Note:** the layout runs in two modes. **Mode 1**: all buttons fit
-> in one row at their natural width — only adds left-border separators.
+> in one row at their natural width, the gaps between them counted —
+> only adds left-border separators.
 > **Mode 2**: too wide — picks the column count with the fewest empty
 > cells (preferring more columns on ties), then stretches the
 > highest-priority candidate to fill them. If no child has
@@ -3143,7 +3166,7 @@ lightbox.
 
 | Event | Bubbles | Detail |
 |---|---|---|
-| `filter-change` | no | `{ field: value, … }` — a `type="checkbox"` (multi-select) field is an **array** of selected values; `select` / `text` fields are strings. (Arrays avoid the "comma = multi-select" ambiguity, so text values may contain commas.) |
+| `filter-change` | no | `{ field: value, … }` — a `type="checkbox"` (multi-select) field is an **array** of selected values, an empty one when none is selected; `select` / `text` fields are strings. (Arrays avoid the "comma = multi-select" ambiguity, so text values may contain commas.) |
 
 Fired on the configured target after Apply or after the user removes a
 chip.
@@ -3152,7 +3175,7 @@ chip.
 
 | Member | Description |
 |---|---|
-| `.values` (get) | current filter values, normalised the same way as the `filter-change` detail (a `type="checkbox"` field is an **array**, others are strings) |
+| `.values` (get) | current filter values, normalised the same way as the `filter-change` detail (a `type="checkbox"` field is always an **array**, others are strings) |
 | `setValues(obj)`| programmatic update; refreshes chips and dispatches `filter-change` |
 
 ## Example
@@ -3196,6 +3219,13 @@ chip.
 
 > **Note:** when both `options` and `map-data-id` are set, the data-map
 > wins; the inline list is only used as fallback.
+
+> **Note:** the dialog always opens with the filter that is applied — the
+> one the chips show. What is written in it and then left with Cancel, Esc
+> or the × is dropped.
+
+> **Note:** Enter in a text field of the dialog applies the filter, as the
+> Apply button does.
 
 ---
 
@@ -3924,6 +3954,10 @@ effect because sizing is calculated per column, not per cell.
 > **Note:** dynamic mode merges the live filter values from any paired
 > `<closure-filter-bar>` into the request. Filter changes auto-call
 > `refresh()` (resetting to page 1).
+>
+> A filter with no value is no filter: an empty text, or an empty list (a
+> checkbox field with nothing chosen), leaves out no row, and its
+> `<query-param>` is not sent.
 
 > **Note:** with `auto-page-size`, the grid measures its body and
 > picks a `pageSize` that fills the viewport without overflow on first
@@ -5183,6 +5217,12 @@ Anything else → `session-extend-failed` event, **no** countdown reset.
 > (`session-extend-failed`) the countdown goes on towards the old deadline.
 > Without the attribute nothing changes, and the element listens to nothing
 > of the page.
+
+> **Note — the last extension counts.** When an extension is asked for
+> before the one before it was answered — two clicks, or a click while
+> `resume-extend` is asking — the answer to the earlier one is dropped: no
+> event, no redirect, no change of the countdown. Only the last one asked
+> for says how the session goes on.
 
 ---
 

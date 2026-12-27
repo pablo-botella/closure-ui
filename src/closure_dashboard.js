@@ -132,6 +132,9 @@ panel keeps its state; `refresh` re-fetches every time.
 - **`lazy`** (explicit): suppresses even the selected-item exception —
   nothing loads until a real activation.
 
+A `free` item is never fetched, `selected` or with `preload`: its `url`
+is where its form goes, not content to render.
+
 `refresh` is orthogonal and governs the **second and later**
 activations: the first render (markup or first fetch) is fresh by
 definition — `refresh` never causes a load-time refetch; it re-fetches
@@ -143,6 +146,16 @@ skipped, the panel shows as-is (the edit lives), and `dash-dirty-skip`
 fires — the app decides (ignore, confirm via `MsgConfirm`, or
 `closure.cleanDirty('*')` + `select(name)` to force). The next
 activation with a clean closure fetches normally.
+
+An edit begun while the answer is on its way is kept too: when the
+answer arrives the closure is looked at again and, if it is dirty, the
+answer is not rendered and `dash-dirty-skip` fires.
+
+**The last navigation wins:** two items that load into the same
+container — the default region — picked one after the other leave the
+content of the second one, whatever the order their answers arrive in.
+The answer to a request that is no longer the last one of its container
+is dropped, and so is its failure: no render, no event.
 
 **Closure responses:** rendering through a closure means
 `loadContent()`, which runs `ClosureResponse.process()` — a fetched
@@ -190,7 +203,7 @@ destroying state).
 | `dash-loaded` | no | no  | `{ name, url }` — a fetch was rendered |
 | `dash-toggle` | no | no  | `{ collapsed }` |
 | `dash-fetch-error` | no | yes | `{ url, error, message }` — network-level fetch failure; `preventDefault()` takes over (suppresses the declarative/built-in error rendering and the console fallback). See "Fetch failure handling" below |
-| `dash-dirty-skip` | no | no | `{ name, url }` — a (re)fetch was skipped because the target's closure is dirty (unsaved edits). Confirm + `cleanDirty()` + `select(name)` to force |
+| `dash-dirty-skip` | no | no | `{ name, url }` — a (re)fetch was skipped, or its answer was not rendered, because the target's closure is dirty (unsaved edits). Confirm + `cleanDirty()` + `select(name)` to force |
 
 **Panel events**, fired on the `<dash-panel>` element itself so inner
 content subscribes to its own ancestor without knowing names:
@@ -518,7 +531,9 @@ class ClosureDashboard extends HTMLElement {
     if (initial) {
       var panel = this._applyPlace(initial);
       var url = initial.getAttribute('url');
-      if (url && !initial.hasAttribute('lazy') &&
+      // not a `free` item either: its url is where a form goes, not
+      // something to paint
+      if (url && !initial.hasAttribute('lazy') && !initial.hasAttribute('free') &&
           !initial.hasAttribute('lightbox') && !initial.hasAttribute('target')) {
         var target = panel || this._region;
         // `refresh` governs the SECOND and later activations only: markup
@@ -534,7 +549,7 @@ class ClosureDashboard extends HTMLElement {
     // Preload (the opposite of lazy): fetch url+panel items in the
     // background at load, into their still-hidden panels
     this._items().forEach(function(item) {
-      if (item === initial || !item.hasAttribute('preload')) return;
+      if (item === initial || !item.hasAttribute('preload') || item.hasAttribute('free')) return;
       var u = item.getAttribute('url');
       var pn = item.getAttribute('panel');
       if (!u || !pn) return;
@@ -691,9 +706,15 @@ class ClosureDashboard extends HTMLElement {
   // Two-arg then(): a throw inside cb (render errors) propagates normally
   // instead of being swallowed and misreported as a fetch failure — only
   // network-level rejections take the error path.
-  _fetch(url, cb, onUnhandledFail) {
+  // `superseded`: tells whether the answer is no longer wanted — then it is
+  // dropped, and so is its failure, with no event.
+  _fetch(url, cb, onUnhandledFail, superseded) {
     var self = this;
-    fetch(url).then(function(r) { return r.text(); }).then(cb, function(err) {
+    fetch(url).then(function(r) { return r.text(); }).then(function(html) {
+      if (superseded && superseded()) return;
+      cb(html);
+    }, function(err) {
+      if (superseded && superseded()) return;
       var e = new CustomEvent('dash-fetch-error', {
         detail: { url: url, error: err, message: String(err && err.message || err) },
         bubbles: false,
@@ -711,15 +732,14 @@ class ClosureDashboard extends HTMLElement {
     // Never clobber unsaved edits: a dirty closure in the target blocks the
     // automatic (re)fetch. The app can listen, confirm, cleanDirty and
     // re-select if it wants to force it.
-    var closure = this._resolveClosure(container);
-    if (closure && closure._isDirty && closure._isDirty()) {
-      this.dispatchEvent(new CustomEvent('dash-dirty-skip', {
-        detail: { name: name, url: url },
-        bubbles: false,
-      }));
-      return;
-    }
+    if (this._dirtySkip(container, name, url)) return;
+    // The last request for a container is the one that counts: two items
+    // that load into the same one, picked one after the other, must leave
+    // the content of the second whatever the order of the answers
+    var seq = container._dshSeq = (container._dshSeq || 0) + 1;
     this._fetch(url, function(html) {
+      // An edit begun while the answer was on its way is kept as well
+      if (self._dirtySkip(container, name, url)) return;
       self._renderInto(container, html);
       container._dshLoaded = true;
       self._subscribeClosures();
@@ -746,7 +766,19 @@ class ClosureDashboard extends HTMLElement {
           self._onFetchErrorHTML ||
           '<p class="dsh-fetch-notice">⚠ This section could not be loaded. Select it again to retry.</p>';
       }
-    });
+    }, function() { return seq !== container._dshSeq; });
+  }
+
+  // A dirty closure in the container: nothing is painted over it, and
+  // dash-dirty-skip says so. True when that is the case.
+  _dirtySkip(container, name, url) {
+    var closure = this._resolveClosure(container);
+    if (!closure || !closure._isDirty || !closure._isDirty()) return false;
+    this.dispatchEvent(new CustomEvent('dash-dirty-skip', {
+      detail: { name: name, url: url },
+      bubbles: false,
+    }));
+    return true;
   }
 
   _resolveClosure(container) {

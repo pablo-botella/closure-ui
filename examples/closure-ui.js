@@ -4045,6 +4045,8 @@ class ClosureLightbox extends HTMLElement {
   }
 
   close(action) {
+    // Asked for by the content that is being loaded (_present)
+    if (this._presenting) this._closeAsked = true;
     this._clearDelay();
     this._action = action || 'close';
     // Native dialog.close() on an already-closed dialog is a spec no-op (not a
@@ -4066,13 +4068,32 @@ class ClosureLightbox extends HTMLElement {
       cancelable: true,
     });
     if (this.dispatchEvent(e)) {
-      this._initDom();
-      if (this._closure) this._closure.loadContent(html);
-      else this._body.innerHTML = html;
-      if (!this._dlg.open) this._dlg.showModal();
+      this._present(html);
       return true;
     }
     return false; // a listener cancelled lb-response — modal not opened
+  }
+
+  // Loads the content and shows the dialog. The content may ask to close
+  // the lightbox while it is loaded (a <lightbox-response-item type="close">,
+  // a close-lightbox directive): then the dialog is not opened — it would
+  // close and open again, or open for the first time, on a response that
+  // said to close.
+  _present(html) {
+    this._initDom();
+    var outer = this._closeAsked; // of a response this one is shown from
+    this._closeAsked = false;
+    this._presenting = (this._presenting || 0) + 1;
+    var asked;
+    try {
+      if (this._closure) this._closure.loadContent(html);
+      else this._body.innerHTML = html;
+    } finally {
+      this._presenting--;
+      asked = this._closeAsked;
+      this._closeAsked = outer;
+    }
+    if (!asked && !this._dlg.open) this._dlg.showModal();
   }
 
   showError(html) {
@@ -4082,10 +4103,7 @@ class ClosureLightbox extends HTMLElement {
       cancelable: true,
     });
     if (this.dispatchEvent(e)) {
-      this._initDom();
-      if (this._closure) this._closure.loadContent(html);
-      else this._body.innerHTML = html;
-      if (!this._dlg.open) this._dlg.showModal();
+      this._present(html);
       return true;
     }
     return false; // a listener cancelled lb-error — modal not opened
@@ -4583,7 +4601,9 @@ class ClosureDashboard extends HTMLElement {
     if (initial) {
       var panel = this._applyPlace(initial);
       var url = initial.getAttribute('url');
-      if (url && !initial.hasAttribute('lazy') &&
+      // not a `free` item either: its url is where a form goes, not
+      // something to paint
+      if (url && !initial.hasAttribute('lazy') && !initial.hasAttribute('free') &&
           !initial.hasAttribute('lightbox') && !initial.hasAttribute('target')) {
         var target = panel || this._region;
         // `refresh` governs the SECOND and later activations only: markup
@@ -4599,7 +4619,7 @@ class ClosureDashboard extends HTMLElement {
     // Preload (the opposite of lazy): fetch url+panel items in the
     // background at load, into their still-hidden panels
     this._items().forEach(function(item) {
-      if (item === initial || !item.hasAttribute('preload')) return;
+      if (item === initial || !item.hasAttribute('preload') || item.hasAttribute('free')) return;
       var u = item.getAttribute('url');
       var pn = item.getAttribute('panel');
       if (!u || !pn) return;
@@ -4756,9 +4776,15 @@ class ClosureDashboard extends HTMLElement {
   // Two-arg then(): a throw inside cb (render errors) propagates normally
   // instead of being swallowed and misreported as a fetch failure — only
   // network-level rejections take the error path.
-  _fetch(url, cb, onUnhandledFail) {
+  // `superseded`: tells whether the answer is no longer wanted — then it is
+  // dropped, and so is its failure, with no event.
+  _fetch(url, cb, onUnhandledFail, superseded) {
     var self = this;
-    fetch(url).then(function(r) { return r.text(); }).then(cb, function(err) {
+    fetch(url).then(function(r) { return r.text(); }).then(function(html) {
+      if (superseded && superseded()) return;
+      cb(html);
+    }, function(err) {
+      if (superseded && superseded()) return;
       var e = new CustomEvent('dash-fetch-error', {
         detail: { url: url, error: err, message: String(err && err.message || err) },
         bubbles: false,
@@ -4776,15 +4802,14 @@ class ClosureDashboard extends HTMLElement {
     // Never clobber unsaved edits: a dirty closure in the target blocks the
     // automatic (re)fetch. The app can listen, confirm, cleanDirty and
     // re-select if it wants to force it.
-    var closure = this._resolveClosure(container);
-    if (closure && closure._isDirty && closure._isDirty()) {
-      this.dispatchEvent(new CustomEvent('dash-dirty-skip', {
-        detail: { name: name, url: url },
-        bubbles: false,
-      }));
-      return;
-    }
+    if (this._dirtySkip(container, name, url)) return;
+    // The last request for a container is the one that counts: two items
+    // that load into the same one, picked one after the other, must leave
+    // the content of the second whatever the order of the answers
+    var seq = container._dshSeq = (container._dshSeq || 0) + 1;
     this._fetch(url, function(html) {
+      // An edit begun while the answer was on its way is kept as well
+      if (self._dirtySkip(container, name, url)) return;
       self._renderInto(container, html);
       container._dshLoaded = true;
       self._subscribeClosures();
@@ -4811,7 +4836,19 @@ class ClosureDashboard extends HTMLElement {
           self._onFetchErrorHTML ||
           '<p class="dsh-fetch-notice">⚠ This section could not be loaded. Select it again to retry.</p>';
       }
-    });
+    }, function() { return seq !== container._dshSeq; });
+  }
+
+  // A dirty closure in the container: nothing is painted over it, and
+  // dash-dirty-skip says so. True when that is the case.
+  _dirtySkip(container, name, url) {
+    var closure = this._resolveClosure(container);
+    if (!closure || !closure._isDirty || !closure._isDirty()) return false;
+    this.dispatchEvent(new CustomEvent('dash-dirty-skip', {
+      detail: { name: name, url: url },
+      bubbles: false,
+    }));
+    return true;
   }
 
   _resolveClosure(container) {
@@ -5184,7 +5221,7 @@ class StatusButtons extends HTMLElement {
     '  flex: 0 1 auto;',
     '  align-self: stretch;',
     '  gap: var(--gap, 2px);',
-    '  box-sizing: border-box;', /* Solo afecta a cómo se mide el ancho, no dibuja nada */
+    '  box-sizing: border-box;', /* Only changes how the width is measured; it draws nothing */
     '}',
   ].join('\n');
 
@@ -5260,8 +5297,14 @@ class StatusButtons extends HTMLElement {
     this._lastW = containerW;
     if (containerW <= 0) { this._reflowing = false; return; }
 
+    // The gap between buttons takes its part of the width in every count
+    var gapCss = getComputedStyle(this).columnGap;
+    if (!gapCss || gapCss === 'normal') gapCss = '0px';
+    var gap = parseFloat(gapCss) || 0;
+    if (/%$/.test(gapCss)) gap = containerW * gap / 100;
+
     // MODE 1: All fit in one row — natural sizes, just borders
-    if (totalW <= containerW) {
+    if (totalW + gap * (n - 1) <= containerW) {
       children.forEach(function(c, i) {
         c.style.borderLeft = (i === 0) ? 'none' : borderColor;
       });
@@ -5271,7 +5314,7 @@ class StatusButtons extends HTMLElement {
 
     // MODE 2: Need grid
     // Calculate best columns: fit in available width, minimize huecos
-    var maxCols = Math.max(1, Math.floor(containerW / maxBtnW));
+    var maxCols = Math.max(1, Math.floor((containerW + gap) / (maxBtnW + gap)));
     if (maxCols > n) maxCols = n;
 
     // Find cols with least huecos; on tie prefer more cols
@@ -5339,8 +5382,14 @@ class StatusButtons extends HTMLElement {
     }
     if (currentRow.length) layout.push(currentRow);
 
-    // Apply grid widths and borders
-    var colW = 100 / cols;
+    // Apply grid widths and borders. A cell is what is left of the row once
+    // the gaps are taken out, shared by the columns; a button over several
+    // columns also covers the gaps between them.
+    var cellW = function(span) {
+      if (gap === 0) return (100 * span / cols) + '%';
+      return 'calc((100% - ' + (cols - 1) + ' * ' + gapCss + ') * ' + span + ' / ' + cols +
+        ' + ' + (span - 1) + ' * ' + gapCss + ')';
+    };
     for (var r = 0; r < layout.length; r++) {
       var row = layout[r];
       var isLastRow = (r === layout.length - 1);
@@ -5351,7 +5400,7 @@ class StatusButtons extends HTMLElement {
         var btn = item.el;
         var isFirstCol = (colPos === 0);
 
-        btn.style.width = (colW * item.span) + '%';
+        btn.style.width = cellW(item.span);
         btn.style.borderLeft = isFirstCol ? 'none' : borderColor;
         btn.style.borderBottom = isLastRow ? 'none' : borderColor;
         btn.style.setProperty('--form-btn-width', '100%');
@@ -5557,6 +5606,8 @@ class ClosureFilterBar extends HTMLElement {
         self._lb._body.innerHTML = '';
         self._lb._body.appendChild(self._filterForm);
       }
+      // What a Cancel left in the fields is a draft, not the filter
+      self._showApplied();
       self._lb.open({
         title: self.getAttribute('dialog-title') || title,
         buttons: [
@@ -5578,6 +5629,21 @@ class ClosureFilterBar extends HTMLElement {
       if (e.detail.action === 'apply') self._apply();
     });
     const form = document.createElement('form');
+    // The form is never sent: its submit applies the filter. A form with one
+    // text field is submitted by Enter (the page would be loaded again); with
+    // several the browser submits nothing, so Enter in a text field is taken
+    // here and does the same in both.
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      self._lb.close('apply');
+    });
+    form.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing || e.defaultPrevented) return;
+      const t = e.target;
+      if (!t || t.tagName !== 'INPUT' || t.type !== 'text') return;
+      e.preventDefault();
+      self._lb.close('apply');
+    });
 
     const body = document.createElement('div');
     body.style.cssText = 'padding:16px;display:flex;flex-direction:column;gap:12px;font-family:var(--font,sans-serif);font-size:13px;';
@@ -5759,9 +5825,10 @@ class ClosureFilterBar extends HTMLElement {
   _normalizedValues() {
     const out = { ...this._values };
     (this._fields || []).forEach(f => {
-      if (f.type === 'checkbox' && typeof out[f.name] === 'string' && out[f.name] !== '') {
-        out[f.name] = out[f.name].split(',');
-      }
+      if (f.type !== 'checkbox') return;
+      // always a list: with nothing chosen, an empty one
+      const v = out[f.name];
+      out[f.name] = (typeof v === 'string' && v !== '') ? v.split(',') : [];
     });
     return out;
   }
@@ -5781,6 +5848,17 @@ class ClosureFilterBar extends HTMLElement {
   _clearInput(input) {
     if (input.tagName === 'SELECT') input.selectedIndex = 0;
     else input.value = '';
+  }
+
+  // Puts in the fields of the dialog the values that are applied.
+  _showApplied() {
+    this._fields.forEach(f => {
+      const input = this._inputs[f.name];
+      if (!input) return;
+      const v = this._values[f.name];
+      if (v === undefined || v === '') this._clearInput(input);
+      else input.value = v;
+    });
   }
 
   setValues(obj) {
@@ -6118,6 +6196,9 @@ class ClosureDataGrid extends HTMLElement {
       for (const key of Object.keys(f)) {
         const val = f[key];
         if (!val) continue;
+        // A list with nothing in it is no filter: a checkbox field with
+        // nothing chosen
+        if (Array.isArray(val) && val.length === 0) continue;
         if (key === 'q') {
           const q = val.toLowerCase();
           const match = Object.values(row).some(v => String(v).toLowerCase().includes(q));
@@ -6167,7 +6248,8 @@ class ClosureDataGrid extends HTMLElement {
           const v = (this._filters || {})[key];
           
           // Multi-select arrays go to the server as CSV — wire format unchanged.
-          if (v) params[p.name] = Array.isArray(v) ? v.join(',') : v;
+          // An empty one is no filter: the parameter is not sent.
+          if (v && !(Array.isArray(v) && v.length === 0)) params[p.name] = Array.isArray(v) ? v.join(',') : v;
         } else if (ns === 'row') {
           // A field of the row the query is about; it need not have a column
           const v = row ? this._readPath(row, parts.slice(1).join('.')) : undefined;
@@ -10491,16 +10573,19 @@ class SessionKeepAlive extends HTMLElement {
     const m = Math.floor(this._remaining / 60);
     const s = this._remaining % 60;
     const time = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-    this._btn.innerHTML =
-      '<div class="ska-stack">' +
-        '<div class="ska-label">Stay logged in</div>' +
-        '<div class="ska-time">' + time + '</div>' +
-      '</div>';
-    if (this._remaining <= this._warnAt) {
-      this.setAttribute('warn', '');
-    } else {
-      this.removeAttribute('warn');
+    // Built once; from then on only what changes is written. With
+    // activity-reset this runs at every move of the mouse.
+    if (!this._timeEl || !this._btn.contains(this._timeEl)) {
+      this._btn.innerHTML =
+        '<div class="ska-stack">' +
+          '<div class="ska-label">Stay logged in</div>' +
+          '<div class="ska-time"></div>' +
+        '</div>';
+      this._timeEl = this._btn.querySelector('.ska-time');
     }
+    if (this._timeEl.textContent !== time) this._timeEl.textContent = time;
+    const warn = this._remaining <= this._warnAt;
+    if (warn !== this.hasAttribute('warn')) this.toggleAttribute('warn', warn);
   }
 
   _startTimer() {
@@ -10536,7 +10621,13 @@ class SessionKeepAlive extends HTMLElement {
   // as a click on the button; when that could not settle the countdown, it
   // goes on towards the deadline it had.
   async _resumed() {
-    const outcome = await this._extend();
+    let asked = this._extend();
+    let outcome = await asked;
+    // A click meanwhile took its place: how that one ends is what counts
+    while (outcome === 'superseded' && this._lastExtend !== asked) {
+      asked = this._lastExtend;
+      outcome = await asked;
+    }
     if (outcome === 'failed' && this.isConnected) this._resumeTimer();
   }
 
@@ -10567,10 +10658,21 @@ class SessionKeepAlive extends HTMLElement {
 
   // What a click on the button does. Resolves to how it ended: 'extended',
   // 'expired' (a grant that was already exhausted), 'redirect' (denied: the
-  // browser is leaving) or 'failed' (the server could not be asked, or gave
-  // nothing to act on).
-  async _extend() {
+  // browser is leaving), 'failed' (the server could not be asked, or gave
+  // nothing to act on) or 'superseded' (another extension was asked for
+  // before this one was answered: its answer was dropped).
+  _extend() {
+    const asked = this._askExtend();
+    this._lastExtend = asked;
+    return asked;
+  }
+
+  async _askExtend() {
     if (this._extendUrl) {
+      // The last extension asked for is the one that counts. An answer to
+      // an earlier one that comes after it would put the countdown back —
+      // or end the session, if it brought little time left.
+      const seq = this._extendSeq = (this._extendSeq || 0) + 1;
       let data;
       try {
         const fd = new FormData();
@@ -10582,9 +10684,11 @@ class SessionKeepAlive extends HTMLElement {
         const res = await fetch(this._extendUrl, { method: 'POST', body: fd });
         data = await res.json();
       } catch (e) {
+        if (seq !== this._extendSeq) return 'superseded';
         this.dispatchEvent(new CustomEvent('session-extend-failed', { bubbles: true }));
         return 'failed';
       }
+      if (seq !== this._extendSeq) return 'superseded';
 
       if (data && data.ok) {
         // Server granted: update countdown from until / remaining if provided.

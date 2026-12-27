@@ -47,7 +47,8 @@ Any button-like elements. Each child can opt in to stretching with:
 ## Behaviour
 
 > **Note:** the layout runs in two modes. **Mode 1**: all buttons fit
-> in one row at their natural width — only adds left-border separators.
+> in one row at their natural width, the gaps between them counted —
+> only adds left-border separators.
 > **Mode 2**: too wide — picks the column count with the fewest empty
 > cells (preferring more columns on ties), then stretches the
 > highest-priority candidate to fill them. If no child has
@@ -72,7 +73,7 @@ class StatusButtons extends HTMLElement {
     '  flex: 0 1 auto;',
     '  align-self: stretch;',
     '  gap: var(--gap, 2px);',
-    '  box-sizing: border-box;', /* Solo afecta a cómo se mide el ancho, no dibuja nada */
+    '  box-sizing: border-box;', /* Only changes how the width is measured; it draws nothing */
     '}',
   ].join('\n');
 
@@ -148,8 +149,14 @@ class StatusButtons extends HTMLElement {
     this._lastW = containerW;
     if (containerW <= 0) { this._reflowing = false; return; }
 
+    // The gap between buttons takes its part of the width in every count
+    var gapCss = getComputedStyle(this).columnGap;
+    if (!gapCss || gapCss === 'normal') gapCss = '0px';
+    var gap = parseFloat(gapCss) || 0;
+    if (/%$/.test(gapCss)) gap = containerW * gap / 100;
+
     // MODE 1: All fit in one row — natural sizes, just borders
-    if (totalW <= containerW) {
+    if (totalW + gap * (n - 1) <= containerW) {
       children.forEach(function(c, i) {
         c.style.borderLeft = (i === 0) ? 'none' : borderColor;
       });
@@ -159,7 +166,7 @@ class StatusButtons extends HTMLElement {
 
     // MODE 2: Need grid
     // Calculate best columns: fit in available width, minimize huecos
-    var maxCols = Math.max(1, Math.floor(containerW / maxBtnW));
+    var maxCols = Math.max(1, Math.floor((containerW + gap) / (maxBtnW + gap)));
     if (maxCols > n) maxCols = n;
 
     // Find cols with least huecos; on tie prefer more cols
@@ -227,8 +234,14 @@ class StatusButtons extends HTMLElement {
     }
     if (currentRow.length) layout.push(currentRow);
 
-    // Apply grid widths and borders
-    var colW = 100 / cols;
+    // Apply grid widths and borders. A cell is what is left of the row once
+    // the gaps are taken out, shared by the columns; a button over several
+    // columns also covers the gaps between them.
+    var cellW = function(span) {
+      if (gap === 0) return (100 * span / cols) + '%';
+      return 'calc((100% - ' + (cols - 1) + ' * ' + gapCss + ') * ' + span + ' / ' + cols +
+        ' + ' + (span - 1) + ' * ' + gapCss + ')';
+    };
     for (var r = 0; r < layout.length; r++) {
       var row = layout[r];
       var isLastRow = (r === layout.length - 1);
@@ -239,7 +252,7 @@ class StatusButtons extends HTMLElement {
         var btn = item.el;
         var isFirstCol = (colPos === 0);
 
-        btn.style.width = (colW * item.span) + '%';
+        btn.style.width = cellW(item.span);
         btn.style.borderLeft = isFirstCol ? 'none' : borderColor;
         btn.style.borderBottom = isLastRow ? 'none' : borderColor;
         btn.style.setProperty('--form-btn-width', '100%');

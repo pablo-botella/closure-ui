@@ -97,6 +97,12 @@ Anything else → `session-extend-failed` event, **no** countdown reset.
 > Without the attribute nothing changes, and the element listens to nothing
 > of the page.
 
+> **Note — the last extension counts.** When an extension is asked for
+> before the one before it was answered — two clicks, or a click while
+> `resume-extend` is asking — the answer to the earlier one is dropped: no
+> event, no redirect, no change of the countdown. Only the last one asked
+> for says how the session goes on.
+
 ---
 %%>*/
 class SessionKeepAlive extends HTMLElement {
@@ -188,16 +194,19 @@ class SessionKeepAlive extends HTMLElement {
     const m = Math.floor(this._remaining / 60);
     const s = this._remaining % 60;
     const time = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-    this._btn.innerHTML =
-      '<div class="ska-stack">' +
-        '<div class="ska-label">Stay logged in</div>' +
-        '<div class="ska-time">' + time + '</div>' +
-      '</div>';
-    if (this._remaining <= this._warnAt) {
-      this.setAttribute('warn', '');
-    } else {
-      this.removeAttribute('warn');
+    // Built once; from then on only what changes is written. With
+    // activity-reset this runs at every move of the mouse.
+    if (!this._timeEl || !this._btn.contains(this._timeEl)) {
+      this._btn.innerHTML =
+        '<div class="ska-stack">' +
+          '<div class="ska-label">Stay logged in</div>' +
+          '<div class="ska-time"></div>' +
+        '</div>';
+      this._timeEl = this._btn.querySelector('.ska-time');
     }
+    if (this._timeEl.textContent !== time) this._timeEl.textContent = time;
+    const warn = this._remaining <= this._warnAt;
+    if (warn !== this.hasAttribute('warn')) this.toggleAttribute('warn', warn);
   }
 
   _startTimer() {
@@ -233,7 +242,13 @@ class SessionKeepAlive extends HTMLElement {
   // as a click on the button; when that could not settle the countdown, it
   // goes on towards the deadline it had.
   async _resumed() {
-    const outcome = await this._extend();
+    let asked = this._extend();
+    let outcome = await asked;
+    // A click meanwhile took its place: how that one ends is what counts
+    while (outcome === 'superseded' && this._lastExtend !== asked) {
+      asked = this._lastExtend;
+      outcome = await asked;
+    }
     if (outcome === 'failed' && this.isConnected) this._resumeTimer();
   }
 
@@ -264,10 +279,21 @@ class SessionKeepAlive extends HTMLElement {
 
   // What a click on the button does. Resolves to how it ended: 'extended',
   // 'expired' (a grant that was already exhausted), 'redirect' (denied: the
-  // browser is leaving) or 'failed' (the server could not be asked, or gave
-  // nothing to act on).
-  async _extend() {
+  // browser is leaving), 'failed' (the server could not be asked, or gave
+  // nothing to act on) or 'superseded' (another extension was asked for
+  // before this one was answered: its answer was dropped).
+  _extend() {
+    const asked = this._askExtend();
+    this._lastExtend = asked;
+    return asked;
+  }
+
+  async _askExtend() {
     if (this._extendUrl) {
+      // The last extension asked for is the one that counts. An answer to
+      // an earlier one that comes after it would put the countdown back —
+      // or end the session, if it brought little time left.
+      const seq = this._extendSeq = (this._extendSeq || 0) + 1;
       let data;
       try {
         const fd = new FormData();
@@ -279,9 +305,11 @@ class SessionKeepAlive extends HTMLElement {
         const res = await fetch(this._extendUrl, { method: 'POST', body: fd });
         data = await res.json();
       } catch (e) {
+        if (seq !== this._extendSeq) return 'superseded';
         this.dispatchEvent(new CustomEvent('session-extend-failed', { bubbles: true }));
         return 'failed';
       }
+      if (seq !== this._extendSeq) return 'superseded';
 
       if (data && data.ok) {
         // Server granted: update countdown from until / remaining if provided.
