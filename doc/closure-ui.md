@@ -4077,6 +4077,7 @@ stands for a double click on a row, which selects that row first.
 | `updateRow(data)`      | re-render the **selected** row in place from `data` (merged onto it) — no reload; no-op if nothing is selected |
 | `refreshRow(row)`      | ask the server for one row with the `single-row` query and put the answer in its place; with no argument, the selected row — see *Refreshing one row from the server* |
 | `expectReturn(mode, row)` | an action that opens another window was launched for `row`: when this window gets the user back, `refreshRow(row)` (`mode` `"row"`) or the page asked for again in place (`"all"`). A `<closure-row-viewer>` calls it for its `return-refresh` children |
+| `reset()`              | with `auto-fit="grow"`: forget the widths the columns keep and fit them to the rows on screen — see *Column sizing*. It asks for no rows and moves no row |
 | `.selectedRow` (getter)| the currently selected row object, or `null` |
 
 ## Events
@@ -4445,6 +4446,37 @@ of `<on-no-results>` is not measured: it is a notice, not a row of data.
 
 Only `<grid-col>` supports `fill`; putting `fill` on `<g-col>` has no
 effect because sizing is calculated per column, not per cell.
+
+`auto-fit` fits the columns to the rows on screen, so it fits them again at
+every page: a page of short texts makes them narrow, the next one wide.
+`auto-fit="grow"` keeps them from shrinking. Each measured column — one
+with no `width` and no `fill` — keeps the widest width it has measured so
+far: it grows when a row needs more room, and does not go back.
+
+```html
+<closure-data-grid id="orders" page-size="10" auto-fit="grow">
+  <grid-col name="number"   label="Order"></grid-col>
+  <grid-col name="customer" label="Customer"></grid-col>
+  <grid-col name="note"     label="Note" fill></grid-col>
+  <query-definition url="/orders/page"></query-definition>
+</closure-data-grid>
+```
+
+Each grid keeps its own widths, column by column, through whatever changes
+the rows on screen: another page, a filter (a `<closure-filter-bar>`, or
+another row of the master in a detail grid), a row changed or removed in
+place (`updateRow`, `refreshRow`), a reload (`refresh()`, `return-refresh`)
+and the grid being resized. A page with no rows of data keeps them too, in
+the header and in the body; a grid that has had no rows yet has nothing to
+keep. The `fill` column takes what is left at every layout, and a column
+with a `width` has that width, as with plain `auto-fit`.
+
+Nothing makes a grid forget them by itself. `reset()` does: it forgets the
+widths and fits the columns to the rows on screen, and from there they grow
+as before. A `<response-item type="reset-form">` aimed at the grid calls it.
+
+Any other value of `auto-fit`, or none, is plain `auto-fit`: the columns
+are measured at every page and nothing is kept.
 
 ## CSS Variables
 

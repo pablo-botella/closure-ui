@@ -441,6 +441,7 @@ stands for a double click on a row, which selects that row first.
 | `updateRow(data)`      | re-render the **selected** row in place from `data` (merged onto it) — no reload; no-op if nothing is selected |
 | `refreshRow(row)`      | ask the server for one row with the `single-row` query and put the answer in its place; with no argument, the selected row — see *Refreshing one row from the server* |
 | `expectReturn(mode, row)` | an action that opens another window was launched for `row`: when this window gets the user back, `refreshRow(row)` (`mode` `"row"`) or the page asked for again in place (`"all"`). A `<closure-row-viewer>` calls it for its `return-refresh` children |
+| `reset()`              | with `auto-fit="grow"`: forget the widths the columns keep and fit them to the rows on screen — see *Column sizing*. It asks for no rows and moves no row |
 | `.selectedRow` (getter)| the currently selected row object, or `null` |
 
 ## Events
@@ -809,6 +810,37 @@ of `<on-no-results>` is not measured: it is a notice, not a row of data.
 
 Only `<grid-col>` supports `fill`; putting `fill` on `<g-col>` has no
 effect because sizing is calculated per column, not per cell.
+
+`auto-fit` fits the columns to the rows on screen, so it fits them again at
+every page: a page of short texts makes them narrow, the next one wide.
+`auto-fit="grow"` keeps them from shrinking. Each measured column — one
+with no `width` and no `fill` — keeps the widest width it has measured so
+far: it grows when a row needs more room, and does not go back.
+
+```html
+<closure-data-grid id="orders" page-size="10" auto-fit="grow">
+  <grid-col name="number"   label="Order"></grid-col>
+  <grid-col name="customer" label="Customer"></grid-col>
+  <grid-col name="note"     label="Note" fill></grid-col>
+  <query-definition url="/orders/page"></query-definition>
+</closure-data-grid>
+```
+
+Each grid keeps its own widths, column by column, through whatever changes
+the rows on screen: another page, a filter (a `<closure-filter-bar>`, or
+another row of the master in a detail grid), a row changed or removed in
+place (`updateRow`, `refreshRow`), a reload (`refresh()`, `return-refresh`)
+and the grid being resized. A page with no rows of data keeps them too, in
+the header and in the body; a grid that has had no rows yet has nothing to
+keep. The `fill` column takes what is left at every layout, and a column
+with a `width` has that width, as with plain `auto-fit`.
+
+Nothing makes a grid forget them by itself. `reset()` does: it forgets the
+widths and fits the columns to the rows on screen, and from there they grow
+as before. A `<response-item type="reset-form">` aimed at the grid calls it.
+
+Any other value of `auto-fit`, or none, is plain `auto-fit`: the columns
+are measured at every page and nothing is kept.
 
 ## CSS Variables
 
@@ -1620,8 +1652,10 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _autoFitColumnWidth(idx, ths, gridCol) {
-    const columnCells = Array.from(this._tbody.querySelectorAll('tr td:nth-child(' + (idx + 1) + ')'));
+  // `noRows`: there is no row of data on screen — the row of the notice, if
+  // any, is not measured
+  _autoFitColumnWidth(idx, ths, gridCol, noRows) {
+    const columnCells = noRows ? [] : Array.from(this._tbody.querySelectorAll('tr td:nth-child(' + (idx + 1) + ')'));
     if (gridCol && gridCol.type === 'tags') {
       return this._tagColumnMinWidth(gridCol, ths[idx], columnCells);
     }
@@ -2662,6 +2696,12 @@ class ClosureDataGrid extends HTMLElement {
   // ---
   _syncColWidths() {
     if (!this._headTable) return; // headless mode
+    // auto-fit="grow": a measured column keeps the widest width it has
+    // measured so far (_fitMax, by column), so the columns do not shrink from
+    // one page to the next. With any other value each layout measures anew
+    // and nothing is kept. The attribute is read each time.
+    const grow = this.getAttribute('auto-fit') === 'grow';
+    if (!grow) this._fitMax = null;
     if (this.hasAttribute('auto-fit')) {
       let bodyCg = this._bodyTable.querySelector('colgroup');
       if (!bodyCg) { bodyCg = document.createElement('colgroup'); this._bodyTable.prepend(bodyCg); }
@@ -2674,7 +2714,13 @@ class ClosureDataGrid extends HTMLElement {
       const cells = this._isPlaceholder(this._tbody.firstElementChild) ? []
         : Array.from(this._bodyTable.querySelectorAll('tbody tr:first-child td'));
       const ths = Array.from(this._headTable.querySelectorAll('th'));
-      if (!cells.length || !ths.length) return;
+      // A grid that grows keeps its columns where they were on a page with
+      // no row of data: the widths it keeps go to both tables, instead of
+      // leaving the body with none. It keeps nothing before its first page
+      // with rows, nor after reset(): then it is as with any other value.
+      const kept = grow && !cells.length && !!this._fitMax;
+      if ((!cells.length && !kept) || !ths.length) return;
+      if (grow && !this._fitMax) this._fitMax = [];
       let headCg = this._headTable.querySelector('colgroup');
       if (!headCg) { headCg = document.createElement('colgroup'); this._headTable.prepend(headCg); }
       headCg.innerHTML = '';
@@ -2684,19 +2730,24 @@ class ClosureDataGrid extends HTMLElement {
       // Batch-measure every header + body cell once (single reflow) so the
       // per-column _cellContentWidth calls below read from cache.
       this._widthCache = this._measureCellWidths(
-        ths.concat(Array.from(this._bodyTable.querySelectorAll('tbody td')))
+        kept ? ths : ths.concat(Array.from(this._bodyTable.querySelectorAll('tbody td')))
       );
       const widths = this._cols.map((gridCol, idx) => {
         const cssWidth = this._cssLength(gridCol.width);
         if (cssWidth) return cssWidth;
         if (fillIdxs.includes(idx)) return '';
-        return this._autoFitColumnWidth(idx, ths, gridCol) + 'px';
+        let width = this._autoFitColumnWidth(idx, ths, gridCol, kept);
+        // What is kept is what was measured, here, before the few pixels of
+        // the borders are taken off below: they must not feed it. A measure
+        // of nothing (a grid that is not shown) lowers nothing.
+        if (grow) width = this._fitMax[idx] = Math.max(width, this._fitMax[idx] || 0);
+        return width + 'px';
       });
       const fixedWidth = widths.reduce((sum, width, idx) => {
         if (!width || fillIdxs.includes(idx) || !width.endsWith('px')) return sum;
         return sum + parseFloat(width);
       }, 0);
-      const fillContentWidth = fillIdxs.reduce((sum, idx) => sum + this._autoFitColumnWidth(idx, ths, this._cols[idx]), 0);
+      const fillContentWidth = fillIdxs.reduce((sum, idx) => sum + this._autoFitColumnWidth(idx, ths, this._cols[idx], kept), 0);
       this._widthCache = null; // measurements consumed; don't hold stale cell refs
       const gridWidth = Math.floor(this._bodyWrap.clientWidth || this._wrap.clientWidth || this.clientWidth);
       const fillAvailable = Math.max(0, gridWidth - fixedWidth);
@@ -3544,6 +3595,17 @@ class ClosureDataGrid extends HTMLElement {
       this._renderPage();
       this._syncColWidths();
     }
+  }
+
+  // ---
+  // auto-fit="grow": forgets the widths the columns keep and fits them, now,
+  // to the rows on screen; from there they grow as before. Nothing else
+  // forgets them. With no row of data on screen nothing is kept, and the
+  // page is left as plain auto-fit leaves it. It asks for no rows, moves no
+  // row and says nothing. Without auto-fit="grow" there is nothing to forget.
+  reset() {
+    this._fitMax = null;
+    if (this.getAttribute('auto-fit') === 'grow') this._syncColWidths();
   }
 }
 
