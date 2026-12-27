@@ -178,14 +178,18 @@ class StatusPart extends HTMLElement {
     var stretchable = lastRow.filter(function(c) { return c.hasAttribute('stretch-priority'); });
     if (!stretchable.length) return;
 
-    // Sort by priority (lower = stretch first)
-    stretchable.sort(function(a, b) {
-      return (parseInt(a.getAttribute('stretch-priority'), 10) || 999)
-           - (parseInt(b.getAttribute('stretch-priority'), 10) || 999);
-    });
-
-    // Stretch: distribute remaining space
-    stretchable.forEach(function(c) { c.style.flex = '1'; });
+    // Only one stretches: the one with the lowest priority, and of two with
+    // the same, the first in the page. A 0 is a priority like any other;
+    // only what is not a number goes last.
+    var priority = function(c) {
+      var n = parseInt(c.getAttribute('stretch-priority'), 10);
+      return isNaN(n) ? 999 : n;
+    };
+    var chosen = stretchable[0];
+    for (var i = 1; i < stretchable.length; i++) {
+      if (priority(stretchable[i]) < priority(chosen)) chosen = stretchable[i];
+    }
+    chosen.style.flex = '1';
   }
 }
 

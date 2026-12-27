@@ -76,8 +76,10 @@ fired when the user re-clicks the already-active tab.
 > in-button checkbox also writes `0`/`1` into `toggle-target` (when set),
 > so the dirty form value reflects the panel's enabled state.
 
-> **Note:** when `show-source` flips the active tab to `hidden`, the bar
-> automatically advances selection to the first still-visible tab.
+> **Note:** when the active tab becomes `hidden` — through `show-source`,
+> or the attribute set by the page or by a response — the bar advances the
+> selection to the first tab still visible (`tab-change` fires). A hidden
+> tab never shows its panel.
 
 > **Note:** the active panel ships with a default frame — padding,
 > a border matching the bar (`--border`) and a `--tab-bg-active`
@@ -93,6 +95,8 @@ class ClosureTabBar extends HTMLElement {
     'closure-tab-bar { display: block; }',
     'closure-tab { display: none; }',
     'closure-tab[active] { display: block; padding: 14px 16px; border: 1px solid var(--border, #e5e7eb); border-top: none; background: var(--tab-bg-active, #fff); border-radius: 0 0 4px 4px; }',
+    // after the rule of the active tab, to win over it: a hidden tab is never painted
+    'closure-tab[hidden] { display: none; }',
     'closure-tab-bar .ctb-bar { display: flex; gap: 0; border-bottom: 1px solid var(--border, #e5e7eb); margin-bottom: 0; }',
     'closure-tab-bar .ctb-btn { padding: 6px 14px; border: 1px solid var(--border, #e5e7eb); border-bottom: none; background: var(--tab-bg, #f5f5f5); cursor: pointer; font-family: var(--font, sans-serif); font-size: 13px; font-weight: 500; color: var(--text-muted, #6b7280); border-radius: 4px 4px 0 0; margin-right: -1px; position: relative; }',
     'closure-tab-bar .ctb-btn:hover { background: var(--tab-bg-hover, #e8e8e8); }',
@@ -192,14 +196,21 @@ class ClosureTabBar extends HTMLElement {
   }
 
   _applyShowSource(tab, visible) {
-    if (visible) {
-      tab.removeAttribute('hidden');
+    if (visible) tab.removeAttribute('hidden');
+    else tab.setAttribute('hidden', '');
+    this._hiddenChanged(tab);
+    this._syncButtons();
+  }
+
+  // The `hidden` of a tab changed — through show-source, or set by the page
+  // or by a response: keep the selection on a tab that is seen.
+  _hiddenChanged(tab) {
+    if (!tab.hasAttribute('hidden')) {
       // If nothing is active (e.g. every tab had been hidden), adopt the
       // reappearing one so it actually selects + fires tab-change.
       var any = this._getTabs().some(function(t) { return t.hasAttribute('active'); });
       if (!any) this.select(tab.getAttribute('name'));
     } else {
-      tab.setAttribute('hidden', '');
       // If this tab was active, hand off to the first still-visible tab.
       if (tab.hasAttribute('active')) {
         var tabs = this._getTabs();
@@ -216,7 +227,6 @@ class ClosureTabBar extends HTMLElement {
         }
       }
     }
-    this._syncButtons();
   }
 
   _getTabByName(name) {

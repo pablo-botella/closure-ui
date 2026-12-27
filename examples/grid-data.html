@@ -23,8 +23,8 @@
 <h2>1. Basic grid with inline data</h2>
 <p>Rows are declared with <code>&lt;g-row&gt;</code>/<code>&lt;g-col&gt;</code>
   inside the grid itself. Columns are defined with <code>&lt;grid-col&gt;</code>
-  (<code>name</code>, <code>label</code>, <code>width</code>) and <code>&lt;grid-key&gt;</code>
-  declares each row's identity. With <code>page-size="5"</code> and 12 rows, the pagination
+  (<code>name</code>, <code>label</code>, <code>width</code>) and <code>&lt;grid-col-pk&gt;</code>
+  declares the key of each row. With <code>page-size="5"</code> and 12 rows, the pagination
   controls show up in the footer.</p>
 
 <blockquote><p>⌨ <strong>Keyboard navigation:</strong> click the grid to focus it;
@@ -40,7 +40,7 @@
   <grid-col name="nombre" label="Name"    width="30%"></grid-col>
   <grid-col name="ciudad" label="City"    width="25%"></grid-col>
   <grid-col name="puesto" label="Role"></grid-col>
-  <grid-key>id</grid-key>
+  <grid-col-pk>id</grid-col-pk>
 
   <g-row><g-col name="id">1</g-col><g-col name="nombre">Ana Torres</g-col><g-col name="ciudad">Madrid</g-col><g-col name="puesto">Analyst</g-col></g-row>
   <g-row><g-col name="id">2</g-col><g-col name="nombre">Luis Pérez</g-col><g-col name="ciudad">Sevilla</g-col><g-col name="puesto">Developer</g-col></g-row>
@@ -61,7 +61,7 @@
   &lt;grid-col name="nombre" label="Name" width="30%"&gt;&lt;/grid-col&gt;
   &lt;grid-col name="ciudad" label="City" width="25%"&gt;&lt;/grid-col&gt;
   &lt;grid-col name="puesto" label="Role"&gt;&lt;/grid-col&gt;
-  &lt;grid-key&gt;id&lt;/grid-key&gt;
+  &lt;grid-col-pk&gt;id&lt;/grid-col-pk&gt;
 
   &lt;g-row&gt;
     &lt;g-col name="id"&gt;1&lt;/g-col&gt;
@@ -89,7 +89,7 @@
 <closure-data-grid id="gridWindow" page-size="4" scroll="window">
   <grid-col name="id"   label="ID"   width="60" align="right"></grid-col>
   <grid-col name="nombre" label="Name"></grid-col>
-  <grid-key>id</grid-key>
+  <grid-col-pk>id</grid-col-pk>
   <g-row><g-col name="id">1</g-col><g-col name="nombre">Ana Torres</g-col></g-row>
   <g-row><g-col name="id">2</g-col><g-col name="nombre">Luis Pérez</g-col></g-row>
   <g-row><g-col name="id">3</g-col><g-col name="nombre">Marta Gil</g-col></g-row>
@@ -109,7 +109,7 @@
   <grid-layout page-size="4" scroll="window"></grid-layout>
   <grid-col name="id"   label="ID"   width="60" align="right"></grid-col>
   <grid-col name="nombre" label="Name"></grid-col>
-  <grid-key>id</grid-key>
+  <grid-col-pk>id</grid-col-pk>
   <g-row><g-col name="id">1</g-col><g-col name="nombre">Ana Torres</g-col></g-row>
   <g-row><g-col name="id">2</g-col><g-col name="nombre">Luis Pérez</g-col></g-row>
   <g-row><g-col name="id">3</g-col><g-col name="nombre">Marta Gil</g-col></g-row>
@@ -150,7 +150,7 @@
   <grid-col name="servidor" label="Server"  width="30%"></grid-col>
   <grid-col name="region"   label="Region"  width="30%"></grid-col>
   <grid-col name="estado"   label="Status"  width="80" map-data-id="map-estado"></grid-col>
-  <grid-key>servidor</grid-key>
+  <grid-col-pk>servidor</grid-col-pk>
 
   <g-row><g-col name="servidor">web-01</g-col><g-col name="region">eu-west</g-col><g-col name="estado">ok</g-col></g-row>
   <g-row><g-col name="servidor">web-02</g-col><g-col name="region">eu-west</g-col><g-col name="estado">warn</g-col></g-row>
@@ -181,7 +181,7 @@
   &lt;grid-col name="region"   label="Region" width="30%"&gt;&lt;/grid-col&gt;
   &lt;grid-col name="estado"   label="Status" width="80"
             map-data-id="map-estado"&gt;&lt;/grid-col&gt;
-  &lt;grid-key&gt;servidor&lt;/grid-key&gt;
+  &lt;grid-col-pk&gt;servidor&lt;/grid-col-pk&gt;
 
   &lt;g-row&gt;
     &lt;g-col name="servidor"&gt;web-01&lt;/g-col&gt;
@@ -216,7 +216,7 @@
   <grid-col name="nombre" label="Name" width="35%"></grid-col>
   <grid-col name="depto"  label="Department" width="30%"></grid-col>
   <grid-col name="ext"    label="Extension"></grid-col>
-  <grid-key>nombre</grid-key>
+  <grid-col-pk>nombre</grid-col-pk>
 
   <g-row><g-col name="nombre">Ana Torres</g-col><g-col name="depto">Ventas</g-col><g-col name="ext">101</g-col></g-row>
   <g-row><g-col name="nombre">Luis Pérez</g-col><g-col name="depto">IT</g-col><g-col name="ext">102</g-col></g-row>
@@ -260,7 +260,7 @@
 <closure-data-grid id="gridDias" page-size="4">
   <grid-col name="dia"   label="Day" width="40%"></grid-col>
   <grid-col name="notas" label="Notes"></grid-col>
-  <grid-key>dia_id</grid-key>
+  <grid-col-pk>dia_id</grid-col-pk>
 
   <g-row>
     <g-col name="dia_id">1</g-col>
@@ -312,7 +312,7 @@
 <pre>&lt;closure-data-grid id="gridDias" page-size="4"&gt;
   &lt;grid-col name="dia"   label="Day" width="40%"&gt;&lt;/grid-col&gt;
   &lt;grid-col name="notas" label="Notes"&gt;&lt;/grid-col&gt;
-  &lt;grid-key&gt;dia_id&lt;/grid-key&gt;
+  &lt;grid-col-pk&gt;dia_id&lt;/grid-col-pk&gt;
 
   &lt;g-row&gt;
     &lt;g-col name="dia_id"&gt;1&lt;/g-col&gt;
@@ -362,7 +362,7 @@
   <grid-col name="nombre" label="Name" width="35%"></grid-col>
   <grid-col name="modo"   label="Mode" width="80" map-data-id="map-estado-emp"></grid-col>
   <grid-col name="activo" label="Active"></grid-col>
-  <grid-key>nombre</grid-key>
+  <grid-col-pk>nombre</grid-col-pk>
 
   <g-row>
     <g-col name="nombre">Ana Torres</g-col>

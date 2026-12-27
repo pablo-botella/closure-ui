@@ -197,7 +197,7 @@ family is browser storage (see *Directives*).
 | `no-cancel` | **special cases** — with `delay`, keep the timer running even if the node is removed (opts out of cancel-on-disconnect; the signal then fires from a detached node) |
 | `data-*`    | every `data-*` becomes a key of `event.detail`, with the `data-` prefix stripped; the key keeps its original kebab-case. The storage `set` directives write the same pairs |
 | `key="a,b"` | (`*-storage-clear`) the keys to remove, comma-separated; required |
-| `pattern="a*,b?"` | (`*-storage-clear-wild`) glob patterns of the keys to remove, comma-separated (`*` any run, `?` one character, anchored) |
+| `pattern="a*,b?"` | (`*-storage-clear-wild`) wildcard patterns of the keys to remove, comma-separated: `*` is any run, `?` one character and every other character itself; each must match the whole key |
 | `url="x"` | (`redirect`) where to navigate |
 | `history="push\|replace"` | (`redirect`) `push` (default) adds a history entry (`location.assign`); `replace` substitutes the current one (`location.replace`), so the page that carried the signal is gone from the history |
 | `if-ss="a,b"` / `if-ls="a,b"` | run only when every listed key exists in sessionStorage / localStorage; otherwise the element does nothing (no directive, no event) and removes itself silently |
@@ -210,7 +210,7 @@ family is browser storage (see *Directives*).
 |---|---|
 | `session-storage-set` / `local-storage-set` | every `data-*` pair is written to the storage: `data-sid="x"` → `storage.sid = "x"` (prefix stripped, kebab-case kept) |
 | `session-storage-clear` / `local-storage-clear` | removes the keys listed in `key` (comma-separated); without `key` it removes **nothing** (`console.warn`) |
-| `session-storage-clear-wild` / `local-storage-clear-wild` | removes every key matching one of the `pattern` globs (same glob as `ClosureResponse`'s `remove-*-storage pattern`); `pattern="*"` empties the storage, the one deliberate way to do it |
+| `session-storage-clear-wild` / `local-storage-clear-wild` | removes every key matching one of the `pattern` wildcards (the same as `ClosureResponse`'s `remove-*-storage pattern`); `pattern="*"` empties the storage, the one deliberate way to do it |
 | `redirect` | navigates to `url`; `history` picks `location.assign` (push, default) or `location.replace` |
 
 ## Macros
@@ -230,12 +230,22 @@ within a URL, as one would do by hand in an `href`); add `:raw`
 Everywhere else the value goes in as is. Each source must be enabled by its
 own token (`enable-macro="ss"` leaves `<ls:…>` literal). A macro whose key
 does not exist in the storage logs `console.warn` and **nothing runs**:
-neither the directive nor the event; the element still removes itself.
+neither the directive nor the event; the element still removes itself. A
+macro whose storage the browser blocks does the same, with an error in the
+console (`console.error`) instead of a warning.
 
 An unknown `type` logs `console.warn` and does nothing (the event, if any,
-still fires). Storage access is guarded: a browser that blocks storage
-(private window, disabled site data) logs the failure and the element still
-removes itself.
+still fires).
+
+A browser may block storage (private window, disabled site data). A signal
+that does not use the storage is not touched by that: it fires as always.
+One that does says so with an **error in the console** (`console.error`),
+and still removes itself:
+
+- a storage directive does nothing; its event, if any, still fires;
+- in a condition the blocked storage counts as "no key": `if-ss` / `if-ls`
+  fail, so nothing runs, and `if-not-ss` / `if-not-ls` hold, so the directive
+  and the event run.
 
 ## Example
 
@@ -864,6 +874,12 @@ Consumed (with fallbacks):
 > value** (no character-by-character editing). Type-after-paste also wipes
 > the pasted content.
 
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: no value, `pasted` false, and the bullet placeholder
+> again when it carries `has-value`. A reset that a listener cancels
+> (`preventDefault()`) leaves it as it is.
+
 > **Note:** Enter mirrors a native `<input type="password">`. Priority:
 > the `enter-btn-id` target if set (for dialogs / `<closure-btn>`s that sit
 > outside the form — it clicks the element, routing a `<closure-btn>`
@@ -989,7 +1005,7 @@ Returns:
 ## Markup the processor recognises
 
 ```html
-<closure-response [sections]>
+<closure-response [sections] [raw]>
   <response-item type="…" target-id="…" key="…" value="…" …></response-item>
   …
   <closure-response-section target-id="…" [raw]>
@@ -1119,10 +1135,16 @@ so `lb-close` fires with `action: "server"`),
 ### Storage
 `set-local-storage` / `set-session-storage` (`key`, `value`),
 `remove-local-storage` / `remove-session-storage`
-(by `key`, `pattern="ab*c"` glob, or `regex`),
+(by `key`, `pattern="ab*c"` wildcard, or `regex`),
 `clear-local-storage` / `clear-session-storage`,
 `set-cookie` (`key`, `value`, `path`, `max-age`, `secure`, `same-site`),
-`remove-cookie` (`key` or `pattern` glob, optional `path`).
+`remove-cookie` (`key` or `pattern` wildcard, optional `path`).
+
+A `pattern` is a wildcard, kept simple on purpose: `*` is any run of
+characters, `?` is exactly one, and every other character is itself — the
+dot of `pattern="cart.*"` is a dot. It must match the whole name. For
+anything a wildcard cannot say, `remove-*-storage` takes a `regex`, a regular
+expression used as written.
 
 ### Events
 `dispatch-event` (`event="name"`, all `data-*` go to `detail`),
@@ -1151,6 +1173,9 @@ request, section-less, like a button's `data-*` — the directive twin of the `e
 > to escape any user-derived data before sending it. Never route
 > third-party / user-controlled HTML through `ClosureResponse` unescaped —
 > use `set-text` (which uses `textContent`) for untrusted strings.
+
+> **Note:** an unknown `type`, or a `<response-item>` without one, logs
+> `console.warn` and does nothing; the rest of the response still runs.
 
 > **Note:** the queue executes synchronously **except** for `type="delay"`,
 > which yields via `setTimeout` and resumes the rest of the queue in the
@@ -1184,6 +1209,39 @@ request, section-less, like a button's `data-*` — the directive twin of the `e
 > **Note:** `<closure-response-section raw>` skips the recursive parse —
 > useful when a section legitimately contains literal `<closure-response>`
 > text (e.g. documentation pages).
+
+> **Note — `raw` means content.** What a `raw` element holds is not
+> interpreted: no directive in it runs and no section in it is placed. On
+> the whole response, the content takes the place of the element and goes
+> where the response would go; on a section, it is written into the
+> target as it is, whatever the target.
+>
+> ```html
+> <!-- the whole response: the page shows the sample, nothing runs -->
+> <closure-response raw>
+>   <p>A response that clears the basket:</p>
+>   <closure-response sections>
+>     <response-item type="clear-content" target-id="basket"></response-item>
+>   </closure-response>
+> </closure-response>
+>
+> <!-- one section: the directive outside runs, the sample is only written -->
+> <closure-response sections>
+>   <response-item type="add-class" target-id="help" key="open"></response-item>
+>   <closure-response-section target-id="help" raw>
+>     <closure-response><response-item type="refresh"></response-item></closure-response>
+>   </closure-response-section>
+> </closure-response>
+> ```
+>
+> A `raw` on the response wins over `sections`: its sections come out as
+> content, unplaced.
+>
+> ⚠️ One route processes a response twice: a `<closure-template>` whose
+> response goes to a `<closure-lightbox>` (`response-lightbox-id`) parses
+> it, and the lightbox parses what it receives again. A `<closure-response>`
+> carried inside a `raw` response is content after the first pass and is
+> executed by the second. Do not send `raw` samples through that route.
 
 ---
 
@@ -1301,6 +1359,38 @@ of the form.
     <button name="op" value="save">Save</button>
     <button name="op" value="delete" formaction="/recipes/delete">Delete</button>
   </form>
+</target-closure>
+```
+
+*Save* posts `title=Tomato soup&op=save` to `/recipes/save`; *Delete* posts
+`title=Tomato soup&op=delete` to `/recipes/delete`.
+
+### The button of a `<form closure>` sent through a template
+
+That holds for a **captured** form. A `<form closure>` in a closure that has
+a `<closure-template>` is another thing: the request is built by the
+template, from the fields it gathers, so the `name` / `value` of the button
+that submitted the form are **not sent**, and its `formaction` /
+`formmethod` are not looked at.
+
+There the server is told what was pressed by a `<closure-btn>`: its `data-*`
+travel as fields, and its `ct-role` picks the `<template-url>` when each
+action has its own url. *Save* and *Delete* done that way:
+
+```html
+<target-closure group-behavior="combine-sections">
+  <closure-template name="recipe" send-behavior="fetch">
+    <template-url ct-role="save"   url="/recipes/save"></template-url>
+    <template-url ct-role="delete" url="/recipes/delete"></template-url>
+    <template-section standalone-inputs></template-section>
+  </closure-template>
+
+  <form closure>
+    <input name="title" value="Tomato soup">
+  </form>
+
+  <closure-btn ct-role="save"   data-op="save">Save</closure-btn>
+  <closure-btn ct-role="delete" data-op="delete">Delete</closure-btn>
 </target-closure>
 ```
 
@@ -1540,7 +1630,7 @@ URL resolution order: per-role `<template-url>` (dyn first, then static)
 | `name="x"`           | hidden input name |
 | `value="x"`          | static value |
 | `dyn-value-id="id"`  | read value from another element at submit time |
-| `enable-macro="ss,ls"` | expand the storage macros of `value` when the field is packaged: `<ss:key>` (sessionStorage), `<ls:key>` (localStorage); each source enabled by its token (shared `closureExpandMacros`, the same as `<signal-event>`). A key missing from the storage drops the field with a `console.warn`; the request goes on without it |
+| `enable-macro="ss,ls"` | expand the storage macros of `value` when the field is packaged: `<ss:key>` (sessionStorage), `<ls:key>` (localStorage); each source enabled by its token (shared `closureExpandMacros`, the same as `<signal-event>`). A macro that cannot be expanded does not stop the request and does not drop the field: the field **is sent with its `value` as written**, whole, the macros not replaced (`sid=<ss:sid>`), so the server receives the text of the macro and sees that it was not resolved. A key missing from the storage says so with a `console.warn`; a storage the browser blocks, with a `console.error` |
 | `switch="<id> == v"` | guard |
 
 ### `<template-loading>` — placeholder while in-flight
@@ -1550,8 +1640,19 @@ Cleared automatically when the response arrives.
 
 ### `<template-response-ok>` — success template
 
-Inner HTML rendered into the response target on success.
-Supports `{{code}}` and `{{text}}` substitutions for the HTTP status.
+Inner HTML rendered into the response target on success. Elements inside
+it are filled from the response:
+
+| Attribute on an element inside | Receives |
+|---|---|
+| `bind-response-code` | the HTTP status (`200`) |
+| `bind-response-text` | the body of the response, written as text — never parsed as HTML |
+
+```html
+<template-response-ok>
+  <p>Saved: <span bind-response-code></span> <span bind-response-text></span></p>
+</template-response-ok>
+```
 
 Add `target="id"` to render into a specific element. That target **wins**
 over `response-target-id` / `response-target-ok-id`, which act only as the
@@ -1566,6 +1667,13 @@ Inner HTML rendered on failure. Selected by best-match:
 | `type="network\|http\|parse"` | match a specific failure family |
 | `code="404"`                   | match a specific HTTP status |
 | (none)                         | catch-all |
+
+Elements inside it are filled from the failure:
+
+| Attribute on an element inside | Receives |
+|---|---|
+| `bind-error-code` | the HTTP status; `0` when there was no response |
+| `bind-error-text` | the body of the response — the error message when there was none — written as text |
 
 ### `<template-lock-dirty>` / `<template-dirty-clean>`
 
@@ -1623,6 +1731,12 @@ emitter is `<signal-event>`:
 > place content themselves, `delegate-response`, or handling everything from the
 > `closure-response-notify` event. Nothing is lost: that event always carries the
 > body (`detail.html`) and outcome (`detail.ok`) for both success and failure.
+
+> **Note:** the button that submits a `<form closure>` is not part of the
+> request a template builds: neither its `name` / `value` nor its
+> `formaction` / `formmethod`. Say what was pressed with a `<closure-btn>`
+> and its `data-*` — see *The button of a `<form closure>` sent through a
+> template* in `<target-closure>`.
 
 > **Note:** when no `<template-section>` is declared and a
 > `submittedForm` is passed in (e.g. a native form submit captured by
@@ -2099,6 +2213,9 @@ Consumed (with fallbacks):
 
 # `<closure-lazy-iframe>`
 
+A frame that is loaded **sending fields to the server**, above all by POST.
+If you are not going to post, you can use a plain `<iframe>`.
+
 Collapsible iframe panel. Renders a header with a label and an
 expand/collapse chevron button; the body hosts an `<iframe>` whose
 `src` is **only assigned the first time the panel is expanded** — until
@@ -2115,6 +2232,33 @@ Light-DOM children are slotted into the body as a placeholder and stay
 visible until the iframe fires its first `load` (default placeholder:
 "Loading…").
 
+## How to use it
+
+The `data-*` of the element travel in a form submitted into the frame — in
+the body of a POST when the parameters do not belong in a URL. A page that
+sends nothing does not need the component: a plain `<iframe>` does that job.
+
+**Everything is declared up front.** `src`, the `data-*`, `post` and `name` are
+written in the markup, and the load happens once, the first time the panel
+is expanded. Changing the way it loads once the frame exists — adding
+`data-*` or `post` to a panel that was opened without them — is using it
+outside its purpose.
+
+The frame gets its name when it is created: the `name` of the component is
+copied to it, and without a `name` an internal one is generated only if, at
+that moment, the load goes through the form (fields present, or `post`). A
+panel opened with a bare `src` and no `name` has a frame without a name.
+
+> ⚠️ If fields or `post` are going to be added after the panel was opened
+> without them, give the component a `name`. Without it the form has no
+> frame to aim at, and the submit navigates **the page itself** instead of
+> the frame.
+
+A browser takes the name of a frame when the frame is created, and a change
+made afterwards is not taken. Changing `name` on the component therefore
+does nothing to a frame that exists: call `unload()` and expand the panel
+again, and the new frame is created with the new name.
+
 ## Attributes
 
 | Attribute | Description |
@@ -2125,7 +2269,7 @@ visible until the iframe fires its first `load` (default placeholder:
 | `iframe-title="x"` | copied to the iframe's `title` (accessibility) |
 | `data-*` / `section="x"` | form fields (`section_`-prefixed when `section` is set): when present, loading goes through a hidden form (shared `closureFreeSubmit()`) submitted **into** the named frame with the applicable method — GET (default): the fields become the frame url's query string; POST: they travel in the body. Without fields (and without `post`) the `src` is simply assigned |
 | `post` / `method="post"` | use **POST** for the frame-targeted form. For heavy server-generated reports whose parameters don't belong in a URL |
-| `name`, `allow`, `sandbox`, `referrerpolicy`, `allowfullscreen` | copied verbatim to the iframe when it is created. In `post` mode the frame needs a `name` — an internal one is generated if the attribute is absent |
+| `name`, `allow`, `sandbox`, `referrerpolicy`, `allowfullscreen` | copied verbatim to the iframe when it is created, and only then. A load that goes through the form (fields present, or `post`) needs a named frame — an internal name is generated if `name` is absent at that moment. See *How to use it* |
 
 ## Methods / properties
 
@@ -2202,7 +2346,9 @@ Consumed (with fallbacks):
 > present, or `post`), the write-through **re-submits** with the
 > current `data-*` values; on POST, `unload()` + expand re-POSTs —
 > inherent to POST navigation, as is the browser's confirm on a manual
-> frame reload.
+> frame reload. The write-through is for a panel that loads the way it
+> was declared: one opened without fields and given them later needs a
+> `name` — see *How to use it*.
 
 > **Note:** an initial `expanded` set in markup fires its `lzi-*` events
 > during upgrade, before page scripts can typically listen — read the
@@ -2899,8 +3045,9 @@ chip.
 
 Paginated data table that can take its rows from inline markup or from
 a dynamic fetch. Renders a header, a scrollable body and pagination
-controls. Selection and focus are tracked separately so consumers like
-`<closure-row-viewer>` can react to either.
+controls. It has one current row and tells about it with two events,
+`row-focus` and `row-select`, so consumers like `<closure-row-viewer>`
+can follow either.
 
 Use it whenever a server (or inline markup) owns a list and the page just needs
 to **show, page and act on it**. The grid is display + interaction, not state:
@@ -2931,7 +3078,8 @@ Dynamic requests expect JSON by default. Set `response="g-row"` on
 |---|---|
 | `<grid-col>`        | column definition (`name`, `label`, `width`, `align`, `fill`, `type`, `map-data-id`) |
 | `<grid-card>`       | the markup of one row: every row is painted as that card instead of as cells — see *Card rows* |
-| `<grid-key>`        | per-row identity (composed of one or more `name`s) |
+| `<grid-col-pk>`     | the definition of the key of a row: the name of the field, or of the fields separated by commas, that identify it (`<grid-col-pk>id</grid-col-pk>`). A field needs no column to be named. It is a declaration only: today the grid does nothing with it |
+| `<grid-key>`        | a keyboard shortcut that acts on the selected row — see *Keyboard shortcuts*. It is not the key of a row: that is `<grid-col-pk>` |
 | `<grid-footer-buttons>` | extra buttons in the pagination footer (`side="left|center|right"`) |
 | `<grid-layout>`     | declarative container: hoists `page-size`, `min-rows`, `max-rows`, `scroll` onto the grid (child value wins over the host attribute) |
 | `<query-definition>`| dynamic-mode endpoint and defaults |
@@ -2956,12 +3104,21 @@ When `fill-reserve="N"` is used and the next sibling is a
 `<closure-row-viewer>`, `N` is treated as a minimum and the viewer's live
 height is also measured.
 
+## Keyboard attributes
+
+| Attribute | Description |
+|---|---|
+| `select-on="keyup\|keydown"` | when the keyboard says `row-select`. `keyup` (default): once, when the key is released. `keydown`: at each row the key moves to, while it is down — see *Selection vs focus* |
+| `key-hold="stop\|page"` | what a key kept down does when it reaches the edge of a page in a dynamic grid. `stop` (default): it stops there — while a key is kept down the grid asks the server for nothing. `page`: it goes on to the next page, one page at a time — see *A key kept down at the edge of a page* |
+
+A value that is none of these counts as the default.
+
 ## Master/detail
 
 | Attribute | Description |
 |---|---|
 | `detail-of="gridId"` | apply a filter from the selected row of another grid |
-| `detail-event="row-select"` | master event that triggers refresh (`row-select` by default) |
+| `detail-event="row-select"` | master event that triggers refresh (`row-select` by default). With the keyboard `row-select` comes when the key is released, so a detail that asks a server asks once, for the row the key ends on. `row-focus` comes for every row the key goes through: for a detail that asks nobody — see *Selection vs focus* |
 | `detail-rows="field.path"` | use an array already embedded in the selected master row instead of fetching |
 | `detail-key="field"` | child filter field written from the selected master row |
 | `detail-master-key="field"` | master row field to read; defaults to `detail-key` |
@@ -3027,20 +3184,147 @@ The child applies the filter locally:
 
 ## Selection vs focus
 
-| Action | Result | Event |
-|---|---|---|
-| Click / Tap | sets the **selected** row | `row-select` (detail: `{ row, index }`) |
-| Arrow Up / Down | moves the **focused** row | `row-focus` (detail: `{ row, index }`) |
-| Enter on focused | promotes focused → selected | `row-select` |
+A grid has **one current row**: the row painted as selected, the one
+`.selectedRow` returns, and the one a shortcut or a footer button acts on.
+A click and the keyboard both move it, at once. Two events tell the page
+about it, both with `detail: { row, index }`:
 
-Selected and focused indexes can differ — useful for "previewing" with
-the keyboard while the selection drives a side panel.
+| Event | Says |
+|---|---|
+| `row-focus`  | the current row is another one |
+| `row-select` | the current row was chosen: the user stopped on it |
+
+| Action | Events |
+|---|---|
+| Click / tap on a row | `row-select`, and `row-focus` when the row is another one |
+| Arrow Up / Down, Page Up / Page Down, Ctrl+Home / Ctrl+End | while the key is down, `row-focus` for each row it moves to; when it is released, one `row-select` with the row it ended on |
+| Enter | nothing by itself: it is free for a `<grid-key>` — see *Keyboard shortcuts* |
+
+So a tap of an arrow says `row-focus` when the key goes down and
+`row-select` when it comes up, and a key kept down goes through the rows
+saying `row-focus` for each one and `row-select` once, at the end. A key
+that moved nothing — Arrow Up on the first row — says nothing.
+
+**Which one to follow.** Whoever asks a server for something follows
+`row-select`: it comes once, for the row the user stops on. A detail grid
+does so by default (`detail-event`). Whoever only paints what it already
+has can follow `row-focus` and keep up with the key: a
+`<closure-row-viewer>` follows both, so it shows each row the key goes
+through.
+
+The `row-select` the keyboard owes for a key that is still down is also
+said, without waiting for the key, when the focus leaves the grid or the
+window loses it. A click says its own, and then nothing is owed.
+
+Whatever puts a row there without the keyboard — the first paint,
+`refresh()`, a filter, the page buttons of the footer, the mouse wheel —
+says `row-select` at once, as a click does.
+
+Going to another page emits `row-focus` with the row that takes the focus
+there, also when it sits in the same place of the page as the row before.
+Selecting again the row that has the focus emits no `row-focus`.
+
+`select-on="keydown"` is the special case: the keyboard says `row-select`
+at each row the key moves to, while it is down (and then `row-focus`), and
+nothing when it is released. It is for a page that needs `row-select` for
+every row the key goes through. The default, `select-on="keyup"`, is the
+one to keep where `row-select` asks a server: with `keydown`, a key kept
+down asks once per row.
+
+> **Note — with the focus in a field, the keyboard is the field's.** A row
+> can hold fields — a `<textarea>`, an `<input>`, a `<select>` in a
+> `<grid-card>`. While the focus is in one of them the grid does not act on
+> the keyboard: the arrows, Page Up / Page Down and Ctrl+Home / Ctrl+End
+> serve the field, and the keys of a `<grid-key>` are not run, so they can be
+> typed. Tab takes the focus out of the field, and the arrows move the row
+> again. A field is an `<input>` of any type, a `<textarea>`, a `<select>`,
+> an element with editable content, a `<closure-select>` and a
+> `<credential-pwd>`. With the focus on a button, on a `<closure-btn>` or on
+> the grid itself, the keyboard moves the rows as always.
+
+### A key kept down at the edge of a page
+
+Where the rows are all in the page, a key kept down goes on to the next
+page by itself. In a dynamic grid the next page has to be asked for:
+
+| On the last row of the page | Effect |
+|---|---|
+| a new press of the key | asks for the next page |
+| the key kept down, `key-hold="stop"` (default) | stops there: **while a key is kept down the grid asks the server for nothing**. Release the key and press it again to go on |
+| the key kept down, `key-hold="page"` | goes on, one page at a time: it asks for the next page, asks for no other one while that page is on its way, and goes on from it when it comes |
+
+The same holds going up from the first row, and for Page Up / Page Down
+and Ctrl+Home / Ctrl+End: a new press asks for its page, and the key kept
+down follows `key-hold`. `key-hold` is independent of `select-on`.
+
+The `row-select` of a page the keyboard asked for comes when the key is
+released, if it is still down when the page is painted; otherwise, when
+the page is painted.
+
+## Keyboard shortcuts
+
+A `<grid-key>` is a **keyboard shortcut**: a key that, pressed while the
+focus is in the grid, does something with the selected row. It is not the
+key of a row — it names keys of the keyboard, not fields; the key of a row
+is declared with `<grid-col-pk>`.
+
+```html
+<closure-data-grid id="users" page-size="10">
+  <grid-col name="username" label="User"></grid-col>
+
+  <grid-key key="Enter,dblclick" mode="dialog" url="/admin/users/view" bind="id"></grid-key>
+  <grid-key key="ctrl+e" url="/admin/users/edit" bind="id" data-from="list"></grid-key>
+  <grid-key key="Delete" mode="event" event="ask-delete" bind="id,username"></grid-key>
+  <grid-key key="Escape" action="deselect"></grid-key>
+
+  <query-definition url="/admin/users/page"></query-definition>
+</closure-data-grid>
+```
+
+*Enter*, or a double click on a row, posts `id` to `/admin/users/view` and
+shows the answer in a lightbox. *Ctrl+E* posts `from=list` and `id` to
+`/admin/users/edit`, and the browser goes to the answer. *Delete* raises
+`ask-delete` on the grid. *Escape* leaves no row selected.
+
+| Attribute | Description |
+|---|---|
+| `key="a,b"` | the keys that run it, separated by commas — see *Writing a key* below |
+| `mode="x"` | what it does: `navigate` (default), `dialog`, `refresh` or `event` |
+| `url="x"` | where `navigate`, `dialog` and `refresh` post |
+| `bind="a,b"` | fields of the selected row to send, each under its own name. A field the row lacks is not sent |
+| `data-*` | fixed fields to send, the `data-` prefix stripped. They go before the fields of `bind` |
+| `event="x"` | with `mode="event"`: the name of the event (default `row-action`) |
+| `target-id="x"` | with `mode="event"`: the element the event is dispatched at (default: the grid) |
+| `action="deselect"` | instead of all the above: the key leaves no row selected (`row-select` and `row-focus` with `row: null`) |
+
+| `mode` | Effect |
+|---|---|
+| `navigate` | posts the fields to `url` as a form: the browser goes to the answer |
+| `dialog`   | posts the fields to `url` and shows the answer in a `<closure-lightbox>` made for it, removed when it closes |
+| `refresh`  | posts the fields to `url` and then reloads the grid (`refresh()`) |
+| `event`    | sends nothing: dispatches a bubbling event with `detail: { action, row, params }` — `row` is the selected row, `params` the fields (`data-*` and `bind`), `action` the value of `data-action` |
+
+**Writing a key.** A key is written as the browser names it (`Enter`,
+`Delete`, `Escape`, `F2`, `e`… — `KeyboardEvent.key`), in any case, and
+`space` is the space bar. Modifiers go before it, joined with `+`: `ctrl+e`,
+`ctrl+shift+d`, `alt+a`. They must match exactly: `e` does not run with Ctrl
+held, and `ctrl+e` does not run with Ctrl+Shift. `dblclick` in the list
+stands for a double click on a row, which selects that row first.
+
+> **Note:** a `<grid-key>` is looked at before the keys the grid uses itself,
+> so one on `PageDown` or on an arrow takes that key away from the
+> navigation. With the focus in a field of a row no `<grid-key>` runs — see
+> *Selection vs focus*.
+
+> **Note:** with no row selected there are no fields for `bind` to read: only
+> the `data-*` are sent, and `mode="event"` carries an empty `row`. In a grid
+> with no rows no `<grid-key>` runs.
 
 ## Methods
 
 | Method | Description |
 |---|---|
-| `refresh(opts)`        | reload data (`opts.goto = "<id>"` to scroll to a specific row after refresh) |
+| `refresh(opts)`        | reload the **data** (`opts.goto = "<id>"` to scroll to a specific row after refresh). The definitions — columns, row key, keyboard shortcuts, layout, queries, card, footer buttons — are not read again: see *Changing the definitions* |
 | `updateRow(data)`      | re-render the **selected** row in place from `data` (merged onto it) — no reload; no-op if nothing is selected |
 | `refreshRow(row)`      | ask the server for one row with the `single-row` query and put the answer in its place; with no argument, the selected row — see *Refreshing one row from the server* |
 | `expectReturn(mode, row)` | an action that opens another window was launched for `row`: when this window gets the user back, `refreshRow(row)` (`mode` `"row"`) or the page asked for again in place (`"all"`). A `<closure-row-viewer>` calls it for its `return-refresh` children |
@@ -3050,12 +3334,50 @@ the keyboard while the selection drives a side panel.
 
 | Event | Bubbles | Detail |
 |---|---|---|
-| `row-select` | yes | `{ row, index }` |
-| `row-focus`  | yes | `{ row, index }` |
+| `row-select` | yes | `{ row, index }` — the current row was chosen: a click, or the keyboard when the key is released — see *Selection vs focus* |
+| `row-focus`  | yes | `{ row, index }` — the current row is another one |
 | `row-update` | yes | `{ row, index }` — the data of a row changed in place (`updateRow`, `refreshRow`); `row` is the same object as before |
 | `filter-change` (handled, not fired) | — | accepted from a paired `<closure-filter-bar>` |
 | `refresh` (handled, not fired) | — | reloads the grid; `detail` is passed to `refresh()` (e.g. `goto`). Fired *at* the grid by id (`dispatch-event` / `signal-event`) |
 | `refresh-row` (handled, not fired) | — | re-renders the **selected** row from `detail` (a `data-row` JSON string, or the `data-*` fields). Ignores events bubbling from children |
+
+## Changing the definitions
+
+The children that configure a grid (`<grid-col>`, `<grid-col-pk>`,
+`<grid-key>`, `<grid-layout>`, `<query-definition>`, `<grid-card>`,
+`<grid-footer-buttons>`…) are read **once**, when the grid starts, and the
+grid then replaces them by what it paints. After that:
+
+- `refresh()` reloads the data and nothing else;
+- a definition added to the grid is not read, with or without `refresh()`;
+- taking the grid out of the page and putting the same element back does
+  not start it again.
+
+A grid with other columns is **another grid**: write a new
+`<closure-data-grid>` with the new markup and put it in the place of the
+old one.
+
+```html
+<div id="box">
+  <closure-data-grid id="users" page-size="10">
+    <grid-col name="username" label="User"></grid-col>
+    <query-definition url="/admin/users/page"></query-definition>
+  </closure-data-grid>
+</div>
+
+<script>
+  // the same grid, now with a second column
+  document.getElementById('users').outerHTML =
+    '<closure-data-grid id="users" page-size="10">' +
+    '  <grid-col name="username" label="User"></grid-col>' +
+    '  <grid-col name="role" label="Role"></grid-col>' +
+    '  <query-definition url="/admin/users/page"></query-definition>' +
+    '</closure-data-grid>';
+</script>
+```
+
+A server does the same by sending the new grid as the content of the
+element that holds it (a `<closure-response-section>`, a `set-html`).
 
 ## Refreshing after an edit
 
@@ -3302,7 +3624,7 @@ currently selected row:
   <grid-col name="username" label="User" width="20%"></grid-col>
   <grid-col name="role"     label="Role" width="15%" map-data-id="role-map"></grid-col>
   <grid-col name="active"   label="Status" width="10%" type="bool"></grid-col>
-  <grid-key>username</grid-key>
+  <grid-col-pk>username</grid-col-pk>
 
   <query-definition url="/admin/users.json"></query-definition>
   <on-no-results><p>No users.</p></on-no-results>
@@ -3422,7 +3744,8 @@ trivial implementation and are always loaded as a set.
 | `<grid-col>`         | column descriptor: `name`, `label`, `width`, `align`, `fill`, `type`, `map-data-id` |
 | `<grid-card>`        | the markup of one row (inside a `<template>`), filled from its fields with the binding attributes of `<closure-row-viewer>`: with it the grid paints every row as that card instead of as cells |
 | `<grid-footer-buttons>` | extra pagination footer buttons; `side="left|center|right"` |
-| `<grid-key>`         | per-row identity (text content is one or more `name`s, comma-separated) |
+| `<grid-col-pk>`      | the definition of the key of a row: its text is the name of the field, or of the fields separated by commas, that identify a row (`<grid-col-pk>id</grid-col-pk>`). A field needs no column to be named. It is a declaration only: today the grid does nothing with it |
+| `<grid-key>`         | a keyboard shortcut that acts on the selected row: `key`, `mode`, `url`, `bind`, `data-*`, `event`, `target-id`, `action` — see *Keyboard shortcuts* in `<closure-data-grid>`. It is not the key of a row: that is `<grid-col-pk>` |
 | `<grid-layout>`      | layout container: hoists `page-size`, `min-rows`, `max-rows`, `scroll="window\|continuous"` onto the grid (child value wins) |
 | `<g-row>`            | one row of inline data (contains `<g-col>` cells) |
 | `<g-col>`            | one cell inside `<g-row>`; `name="…"` matches a `<grid-col>` |
@@ -3470,17 +3793,22 @@ trivial implementation and are always loaded as a set.
 > for hot-reloaded mockup pages.
 
 > **Note:** none of these elements have any logic of their own. The
-> grid reads their attributes synchronously on initialise; mutating
-> them later does **not** trigger a re-read — call
-> `<closure-data-grid>`'s `refresh()` to re-evaluate.
+> grid reads them **once, when it starts**, and then removes them: the
+> markup written inside a `<closure-data-grid>` is replaced by what the
+> grid paints. From then on there is no definition to change — an
+> element added to a grid that already started (a `<grid-col>`, a
+> `<query-definition>`…) is not read, and `refresh()` reloads the data
+> only, never the definitions. To change them, write a new grid — see
+> *Changing the definitions* in `<closure-data-grid>`.
 
 ---
 
 # `<closure-row-viewer>`
 
-Projects the currently selected (or focused) row of a
-`<closure-data-grid>` onto its descendants through `bind` attributes.
-Subscribes to the grid's `row-select` and `row-focus` events, and to
+Projects the current row of a `<closure-data-grid>` onto its descendants
+through `bind` attributes. Subscribes to the grid's `row-select` and
+`row-focus` events — so it shows each row a key kept down goes through,
+before the `row-select` that comes when the key is released — and to
 `row-update` (the data of the row on show changed in place); while no
 row is selected it hides every bound child.
 
@@ -4070,8 +4398,10 @@ fired when the user re-clicks the already-active tab.
 > in-button checkbox also writes `0`/`1` into `toggle-target` (when set),
 > so the dirty form value reflects the panel's enabled state.
 
-> **Note:** when `show-source` flips the active tab to `hidden`, the bar
-> automatically advances selection to the first still-visible tab.
+> **Note:** when the active tab becomes `hidden` — through `show-source`,
+> or the attribute set by the page or by a response — the bar advances the
+> selection to the first tab still visible (`tab-change` fires). A hidden
+> tab never shows its panel.
 
 > **Note:** the active panel ships with a default frame — padding,
 > a border matching the bar (`--border`) and a `--tab-bg-active`

@@ -182,7 +182,11 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
   if (opts.target) form.target = opts.target;
   form.style.display = 'none';
 
+  // Counted here, not read back from the form: a field called `children`
+  // shadows form.children
+  var fieldCount = 0;
   var addField = function(name, value) {
+    fieldCount++;
     var hidden = document.createElement('input');
     hidden.type = 'hidden';
     hidden.name = name;
@@ -227,7 +231,7 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
 
   // GET with no fields at all: don't build a form — a fieldless GET submit
   // would append a bare "?" to the url. Plain navigation instead.
-  if (isGet && !form.children.length && !opts.target) {
+  if (isGet && !fieldCount && !opts.target) {
     window.location.href = url;
     return;
   }
@@ -468,17 +472,24 @@ function closureBindRow(root, row, opts) {
   closureBindLists(root, row, opts);
 }
 
-// ClosureMacroError: a <ss:key> / <ls:key> macro named a key that is not in the
-// storage. Callers decide what "nothing runs" means for them (skip the field,
-// skip the whole signal...) and log it.
-class ClosureMacroError extends Error {}
+// ClosureMacroError: a <ss:key> / <ls:key> macro could not be expanded. Either
+// it named a key that is not in the storage, or the browser blocks that
+// storage — then `blocked` is true. Callers decide what each case means for
+// them (skip the field, send it as written, skip the whole signal...) and log it.
+class ClosureMacroError extends Error {
+  constructor(message, blocked) {
+    super(message);
+    this.blocked = !!blocked;
+  }
+}
 
 // closureExpandMacros(value, enabled, isUrl): expands the storage macros of an
 // attribute value — <ss:key> reads sessionStorage, <ls:key> localStorage — for
 // the sources listed in `enabled` (the element's enable-macro="ss,ls", a
 // comma-separated string or an array); a source not enabled leaves its macro
 // as literal text. In a url the value is percent-encoded unless the macro
-// says `:raw` (<ss:next:raw>). A missing key throws ClosureMacroError. Shared
+// says `:raw` (<ss:next:raw>). A missing key throws ClosureMacroError, and so
+// does a storage the browser blocks (with `blocked` set). Shared
 // by <signal-event> and <template-field enable-macro>.
 function closureExpandMacros(value, enabled, isUrl) {
   if (value == null) return value;
@@ -487,8 +498,13 @@ function closureExpandMacros(value, enabled, isUrl) {
   if (list.length === 0) return value;
   return value.replace(/<(ss|ls):([^<>:]+)(:raw)?>/g, function(whole, src, key, raw) {
     if (list.indexOf(src) < 0) return whole;
-    var storage = src === 'ss' ? window.sessionStorage : window.localStorage;
-    var v = storage.getItem(key);
+    var which = src === 'ss' ? 'sessionStorage' : 'localStorage';
+    var v;
+    try {
+      v = window[which].getItem(key);
+    } catch (err) {
+      throw new ClosureMacroError('macro ' + whole + ': ' + which + ' is blocked (' + err + ')', true);
+    }
     if (v === null) throw new ClosureMacroError('macro ' + whole + ': no such key in ' + src);
     return (isUrl && !raw) ? encodeURIComponent(v) : v;
   });
@@ -524,6 +540,51 @@ function closureFieldName(names, name) {
 function closureFlushForced(el) {
   var holder = el && el.closest ? el.closest('[closure-ui-flush]') : null;
   return !!holder && holder.getAttribute('closure-ui-flush') === 'forced';
+}
+
+// Whether a text matches a wildcard pattern, whole: `*` is any run of
+// characters (none too), `?` is exactly one, and every other character is
+// itself — a dot is a dot. It is the `pattern` of the storage and cookie
+// directives of ClosureResponse and of <signal-event>. Compared character by
+// character, never through a regular expression: a pattern has nothing to
+// escape and cannot be invalid. (For anything else those directives take a
+// `regex`.)
+function closureWildMatch(pattern, text) {
+  pattern = String(pattern);
+  text = String(text);
+  var p = 0, t = 0, star = -1, mark = 0;
+  while (t < text.length) {
+    if (p < pattern.length && pattern.charAt(p) === '*') {
+      star = p++;        // try it as an empty run first…
+      mark = t;
+    } else if (p < pattern.length && (pattern.charAt(p) === '?' || pattern.charAt(p) === text.charAt(t))) {
+      p++; t++;
+    } else if (star >= 0) {
+      p = star + 1;      // …and on a mismatch let the last * take one more
+      t = ++mark;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.length && pattern.charAt(p) === '*') p++;
+  return p === pattern.length;
+}
+
+// A component that reads its own content when it connects finds none while
+// the document is still being parsed with the bundle already loaded (a
+// <script> in <head>): the parser connects the element first and adds its
+// content after. This calls fn each time the parser adds something inside
+// el, until the document is complete; on a document already complete it
+// does nothing. fn must be safe to call again.
+function closureWhileParsing(el, fn) {
+  if (document.readyState !== 'loading') return;
+  var mo = new MutationObserver(function() { fn(); });
+  mo.observe(el, { childList: true, subtree: true });
+  document.addEventListener('DOMContentLoaded', function() {
+    var pending = mo.takeRecords();
+    mo.disconnect();
+    if (pending.length) fn();
+  }, { once: true });
 }
 
 // Runs fn in the next frame; with closure-ui-flush="forced", right after the running

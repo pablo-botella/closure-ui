@@ -81,7 +81,7 @@ URL resolution order: per-role `<template-url>` (dyn first, then static)
 | `name="x"`           | hidden input name |
 | `value="x"`          | static value |
 | `dyn-value-id="id"`  | read value from another element at submit time |
-| `enable-macro="ss,ls"` | expand the storage macros of `value` when the field is packaged: `<ss:key>` (sessionStorage), `<ls:key>` (localStorage); each source enabled by its token (shared `closureExpandMacros`, the same as `<signal-event>`). A key missing from the storage drops the field with a `console.warn`; the request goes on without it |
+| `enable-macro="ss,ls"` | expand the storage macros of `value` when the field is packaged: `<ss:key>` (sessionStorage), `<ls:key>` (localStorage); each source enabled by its token (shared `closureExpandMacros`, the same as `<signal-event>`). A macro that cannot be expanded does not stop the request and does not drop the field: the field **is sent with its `value` as written**, whole, the macros not replaced (`sid=<ss:sid>`), so the server receives the text of the macro and sees that it was not resolved. A key missing from the storage says so with a `console.warn`; a storage the browser blocks, with a `console.error` |
 | `switch="<id> == v"` | guard |
 
 ### `<template-loading>` — placeholder while in-flight
@@ -91,8 +91,19 @@ Cleared automatically when the response arrives.
 
 ### `<template-response-ok>` — success template
 
-Inner HTML rendered into the response target on success.
-Supports `{{code}}` and `{{text}}` substitutions for the HTTP status.
+Inner HTML rendered into the response target on success. Elements inside
+it are filled from the response:
+
+| Attribute on an element inside | Receives |
+|---|---|
+| `bind-response-code` | the HTTP status (`200`) |
+| `bind-response-text` | the body of the response, written as text — never parsed as HTML |
+
+```html
+<template-response-ok>
+  <p>Saved: <span bind-response-code></span> <span bind-response-text></span></p>
+</template-response-ok>
+```
 
 Add `target="id"` to render into a specific element. That target **wins**
 over `response-target-id` / `response-target-ok-id`, which act only as the
@@ -107,6 +118,13 @@ Inner HTML rendered on failure. Selected by best-match:
 | `type="network\|http\|parse"` | match a specific failure family |
 | `code="404"`                   | match a specific HTTP status |
 | (none)                         | catch-all |
+
+Elements inside it are filled from the failure:
+
+| Attribute on an element inside | Receives |
+|---|---|
+| `bind-error-code` | the HTTP status; `0` when there was no response |
+| `bind-error-text` | the body of the response — the error message when there was none — written as text |
 
 ### `<template-lock-dirty>` / `<template-dirty-clean>`
 
@@ -164,6 +182,12 @@ emitter is `<signal-event>`:
 > place content themselves, `delegate-response`, or handling everything from the
 > `closure-response-notify` event. Nothing is lost: that event always carries the
 > body (`detail.html`) and outcome (`detail.ok`) for both success and failure.
+
+> **Note:** the button that submits a `<form closure>` is not part of the
+> request a template builds: neither its `name` / `value` nor its
+> `formaction` / `formmethod`. Say what was pressed with a `<closure-btn>`
+> and its `data-*` — see *The button of a `<form closure>` sent through a
+> template* in `<target-closure>`.
 
 > **Note:** when no `<template-section>` is declared and a
 > `submittedForm` is passed in (e.g. a native form submit captured by
@@ -441,13 +465,16 @@ class ClosureTemplate extends HTMLElement {
       var name = all[i].getAttribute('name') || '';
       var value = all[i].getAttribute('value') || '';
       if (all[i].hasAttribute('enable-macro')) {
-        // <ss:key> / <ls:key> in value; a missing key drops this field, the request goes on
+        // <ss:key> / <ls:key> in value. A macro that cannot be expanded — its key is
+        // missing, or the browser blocks the storage — leaves the whole value as it is
+        // written: the field is sent, macro and all, so the server sees it was not resolved.
         try {
           value = closureExpandMacros(value, all[i].getAttribute('enable-macro'), false);
         } catch (err) {
           if (!(err instanceof ClosureMacroError)) throw err;
-          console.warn('closure-template: template-field "' + name + '" dropped: ' + err.message);
-          continue;
+          var said = 'closure-template: template-field "' + name + '" sent as written: ' + err.message;
+          if (err.blocked) console.error(said);
+          else console.warn(said);
         }
       }
       var item = { name: name, value: value };

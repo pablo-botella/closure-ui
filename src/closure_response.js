@@ -26,7 +26,7 @@ Returns:
 ## Markup the processor recognises
 
 ```html
-<closure-response [sections]>
+<closure-response [sections] [raw]>
   <response-item type="…" target-id="…" key="…" value="…" …></response-item>
   …
   <closure-response-section target-id="…" [raw]>
@@ -156,10 +156,16 @@ so `lb-close` fires with `action: "server"`),
 ### Storage
 `set-local-storage` / `set-session-storage` (`key`, `value`),
 `remove-local-storage` / `remove-session-storage`
-(by `key`, `pattern="ab*c"` glob, or `regex`),
+(by `key`, `pattern="ab*c"` wildcard, or `regex`),
 `clear-local-storage` / `clear-session-storage`,
 `set-cookie` (`key`, `value`, `path`, `max-age`, `secure`, `same-site`),
-`remove-cookie` (`key` or `pattern` glob, optional `path`).
+`remove-cookie` (`key` or `pattern` wildcard, optional `path`).
+
+A `pattern` is a wildcard, kept simple on purpose: `*` is any run of
+characters, `?` is exactly one, and every other character is itself — the
+dot of `pattern="cart.*"` is a dot. It must match the whole name. For
+anything a wildcard cannot say, `remove-*-storage` takes a `regex`, a regular
+expression used as written.
 
 ### Events
 `dispatch-event` (`event="name"`, all `data-*` go to `detail`),
@@ -188,6 +194,9 @@ request, section-less, like a button's `data-*` — the directive twin of the `e
 > to escape any user-derived data before sending it. Never route
 > third-party / user-controlled HTML through `ClosureResponse` unescaped —
 > use `set-text` (which uses `textContent`) for untrusted strings.
+
+> **Note:** an unknown `type`, or a `<response-item>` without one, logs
+> `console.warn` and does nothing; the rest of the response still runs.
 
 > **Note:** the queue executes synchronously **except** for `type="delay"`,
 > which yields via `setTimeout` and resumes the rest of the queue in the
@@ -222,6 +231,39 @@ request, section-less, like a button's `data-*` — the directive twin of the `e
 > useful when a section legitimately contains literal `<closure-response>`
 > text (e.g. documentation pages).
 
+> **Note — `raw` means content.** What a `raw` element holds is not
+> interpreted: no directive in it runs and no section in it is placed. On
+> the whole response, the content takes the place of the element and goes
+> where the response would go; on a section, it is written into the
+> target as it is, whatever the target.
+>
+> ```html
+> <!-- the whole response: the page shows the sample, nothing runs -->
+> <closure-response raw>
+>   <p>A response that clears the basket:</p>
+>   <closure-response sections>
+>     <response-item type="clear-content" target-id="basket"></response-item>
+>   </closure-response>
+> </closure-response>
+>
+> <!-- one section: the directive outside runs, the sample is only written -->
+> <closure-response sections>
+>   <response-item type="add-class" target-id="help" key="open"></response-item>
+>   <closure-response-section target-id="help" raw>
+>     <closure-response><response-item type="refresh"></response-item></closure-response>
+>   </closure-response-section>
+> </closure-response>
+> ```
+>
+> A `raw` on the response wins over `sections`: its sections come out as
+> content, unplaced.
+>
+> ⚠️ One route processes a response twice: a `<closure-template>` whose
+> response goes to a `<closure-lightbox>` (`response-lightbox-id`) parses
+> it, and the lightbox parses what it receives again. A `<closure-response>`
+> carried inside a `raw` response is content after the first pass and is
+> executed by the second. Do not send `raw` samples through that route.
+
 ---
 %%>*/
 
@@ -233,9 +275,10 @@ var ClosureResponse = {
     var cr = tmp.querySelector('closure-response');
     if (!cr) return null;
 
-    // Raw: don't parse, pass through
+    // Raw: what it holds is content, not a response — it takes the place
+    // of the element, as written, and nothing in it is executed
     if (cr.hasAttribute('raw')) {
-      cr.remove();
+      cr.replaceWith.apply(cr, Array.from(cr.childNodes));
       return { handled: false, html: tmp.innerHTML };
     }
 
@@ -314,12 +357,13 @@ var ClosureResponse = {
   _processSection: function(section, closure) {
     var html = section.innerHTML;
 
-    // Raw: pass content as-is, no processing
+    // Raw: pass content as-is, no processing — written straight into the
+    // target, whatever it is: a <target-closure>'s loadContent would run
+    // the response the section holds
     if (section.hasAttribute('raw')) {
       var targets = this._resolveTargets(section);
       for (var i = 0; i < targets.length; i++) {
-        if (targets[i].loadContent) targets[i].loadContent(html);
-        else targets[i].innerHTML = html;
+        targets[i].innerHTML = html;
       }
       return;
     }
@@ -495,10 +539,18 @@ var ClosureResponse = {
 
     // --- Forms ---
     case 'reset-form':
-      targets.forEach(function(el) { if (el.reset) el.reset(); });
+      // a form: the method of the prototype — a control of the form called
+      // `reset` (or `submit`, below) shadows the one of the element
+      targets.forEach(function(el) {
+        if (el instanceof HTMLFormElement) HTMLFormElement.prototype.reset.call(el);
+        else if (el.reset) el.reset();
+      });
       break;
     case 'submit-form':
-      targets.forEach(function(el) { if (el.submit) el.submit(); });
+      targets.forEach(function(el) {
+        if (el instanceof HTMLFormElement) HTMLFormElement.prototype.submit.call(el);
+        else if (el.submit) el.submit();
+      });
       break;
     case 'focus':
       if (targets.length) targets[0].focus();
@@ -537,6 +589,14 @@ var ClosureResponse = {
       });
       break;
 
+    case 'delay':
+      // the queue deals with it (processNext); one with no pause to make
+      // ends up here and is nothing to do
+      break;
+
+    default:
+      // a type nobody knows, or none: say so, and go on with the rest
+      console.warn('closure-response: unknown type "' + type + '"');
     }
   },
 
@@ -576,19 +636,21 @@ var ClosureResponse = {
 
     var pattern = item.getAttribute('pattern');
     var regex = item.getAttribute('regex');
-    var re = null;
+    var matches = null;
 
     if (pattern) {
-      re = new RegExp('^' + pattern.replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+      // a wildcard, not a regular expression: closureWildMatch
+      matches = function(k) { return closureWildMatch(pattern, k); };
     } else if (regex) {
-      re = new RegExp(regex);
+      var re = new RegExp(regex);
+      matches = function(k) { return re.test(k); };
     }
 
-    if (re) {
+    if (matches) {
       var toRemove = [];
       for (var i = 0; i < storage.length; i++) {
         var k = storage.key(i);
-        if (re.test(k)) toRemove.push(k);
+        if (matches(k)) toRemove.push(k);
       }
       toRemove.forEach(function(k) { storage.removeItem(k); });
     }
@@ -605,10 +667,9 @@ var ClosureResponse = {
     }
 
     if (pattern) {
-      var re = new RegExp('^' + pattern.replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
       document.cookie.split(';').forEach(function(c) {
         var name = c.split('=')[0].trim();
-        if (re.test(name)) {
+        if (closureWildMatch(pattern, name)) {
           document.cookie = name + '=; max-age=0; path=' + path;
         }
       });

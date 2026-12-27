@@ -123,7 +123,12 @@ class BtnGrid extends HTMLElement {
   _render() {
     // Sanitize to a positive integer: a junk value (e.g. cols="banana")
     // would otherwise emit `repeat(banana, 1fr)` and break the layout.
-    const cols = Math.max(1, parseInt(this.getAttribute('cols'), 10) || 3);
+    // As documented: what is not an integer ("2.5", "2abc", nothing) is the
+    // default 3, and an integer below 1 is 1. Read as a number, not with
+    // parseInt, which would take the 2 of "2.5" and lose a 0 to `|| 3`.
+    const raw = (this.getAttribute('cols') || '').trim();
+    const n = raw === '' ? NaN : Number(raw);
+    const cols = Number.isInteger(n) ? Math.max(1, n) : 3;
     // no-icon implies compact text-only buttons: the card sizing
     // (110px min-height, 28px padding) is designed around the icon
     const noIcon = this.hasAttribute('no-icon')

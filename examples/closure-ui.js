@@ -15,7 +15,11 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
   if (opts.target) form.target = opts.target;
   form.style.display = 'none';
 
+  // Counted here, not read back from the form: a field called `children`
+  // shadows form.children
+  var fieldCount = 0;
   var addField = function(name, value) {
+    fieldCount++;
     var hidden = document.createElement('input');
     hidden.type = 'hidden';
     hidden.name = name;
@@ -60,7 +64,7 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
 
   // GET with no fields at all: don't build a form — a fieldless GET submit
   // would append a bare "?" to the url. Plain navigation instead.
-  if (isGet && !form.children.length && !opts.target) {
+  if (isGet && !fieldCount && !opts.target) {
     window.location.href = url;
     return;
   }
@@ -301,17 +305,24 @@ function closureBindRow(root, row, opts) {
   closureBindLists(root, row, opts);
 }
 
-// ClosureMacroError: a <ss:key> / <ls:key> macro named a key that is not in the
-// storage. Callers decide what "nothing runs" means for them (skip the field,
-// skip the whole signal...) and log it.
-class ClosureMacroError extends Error {}
+// ClosureMacroError: a <ss:key> / <ls:key> macro could not be expanded. Either
+// it named a key that is not in the storage, or the browser blocks that
+// storage — then `blocked` is true. Callers decide what each case means for
+// them (skip the field, send it as written, skip the whole signal...) and log it.
+class ClosureMacroError extends Error {
+  constructor(message, blocked) {
+    super(message);
+    this.blocked = !!blocked;
+  }
+}
 
 // closureExpandMacros(value, enabled, isUrl): expands the storage macros of an
 // attribute value — <ss:key> reads sessionStorage, <ls:key> localStorage — for
 // the sources listed in `enabled` (the element's enable-macro="ss,ls", a
 // comma-separated string or an array); a source not enabled leaves its macro
 // as literal text. In a url the value is percent-encoded unless the macro
-// says `:raw` (<ss:next:raw>). A missing key throws ClosureMacroError. Shared
+// says `:raw` (<ss:next:raw>). A missing key throws ClosureMacroError, and so
+// does a storage the browser blocks (with `blocked` set). Shared
 // by <signal-event> and <template-field enable-macro>.
 function closureExpandMacros(value, enabled, isUrl) {
   if (value == null) return value;
@@ -320,8 +331,13 @@ function closureExpandMacros(value, enabled, isUrl) {
   if (list.length === 0) return value;
   return value.replace(/<(ss|ls):([^<>:]+)(:raw)?>/g, function(whole, src, key, raw) {
     if (list.indexOf(src) < 0) return whole;
-    var storage = src === 'ss' ? window.sessionStorage : window.localStorage;
-    var v = storage.getItem(key);
+    var which = src === 'ss' ? 'sessionStorage' : 'localStorage';
+    var v;
+    try {
+      v = window[which].getItem(key);
+    } catch (err) {
+      throw new ClosureMacroError('macro ' + whole + ': ' + which + ' is blocked (' + err + ')', true);
+    }
     if (v === null) throw new ClosureMacroError('macro ' + whole + ': no such key in ' + src);
     return (isUrl && !raw) ? encodeURIComponent(v) : v;
   });
@@ -357,6 +373,51 @@ function closureFieldName(names, name) {
 function closureFlushForced(el) {
   var holder = el && el.closest ? el.closest('[closure-ui-flush]') : null;
   return !!holder && holder.getAttribute('closure-ui-flush') === 'forced';
+}
+
+// Whether a text matches a wildcard pattern, whole: `*` is any run of
+// characters (none too), `?` is exactly one, and every other character is
+// itself — a dot is a dot. It is the `pattern` of the storage and cookie
+// directives of ClosureResponse and of <signal-event>. Compared character by
+// character, never through a regular expression: a pattern has nothing to
+// escape and cannot be invalid. (For anything else those directives take a
+// `regex`.)
+function closureWildMatch(pattern, text) {
+  pattern = String(pattern);
+  text = String(text);
+  var p = 0, t = 0, star = -1, mark = 0;
+  while (t < text.length) {
+    if (p < pattern.length && pattern.charAt(p) === '*') {
+      star = p++;        // try it as an empty run first…
+      mark = t;
+    } else if (p < pattern.length && (pattern.charAt(p) === '?' || pattern.charAt(p) === text.charAt(t))) {
+      p++; t++;
+    } else if (star >= 0) {
+      p = star + 1;      // …and on a mismatch let the last * take one more
+      t = ++mark;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.length && pattern.charAt(p) === '*') p++;
+  return p === pattern.length;
+}
+
+// A component that reads its own content when it connects finds none while
+// the document is still being parsed with the bundle already loaded (a
+// <script> in <head>): the parser connects the element first and adds its
+// content after. This calls fn each time the parser adds something inside
+// el, until the document is complete; on a document already complete it
+// does nothing. fn must be safe to call again.
+function closureWhileParsing(el, fn) {
+  if (document.readyState !== 'loading') return;
+  var mo = new MutationObserver(function() { fn(); });
+  mo.observe(el, { childList: true, subtree: true });
+  document.addEventListener('DOMContentLoaded', function() {
+    var pending = mo.takeRecords();
+    mo.disconnect();
+    if (pending.length) fn();
+  }, { once: true });
 }
 
 // Runs fn in the next frame; with closure-ui-flush="forced", right after the running
@@ -654,8 +715,8 @@ customElements.define('signal-event', class extends HTMLElement {
     try {
       detail = this._dataPairs();
     } catch (err) {
-      // a macro pointed at a missing key: nothing runs (see _macro)
-      console.warn('signal-event: ' + err.message);
+      // a macro pointed at a missing key, or at a blocked storage: nothing runs (see _macro)
+      this._macroFailed(err);
       this.remove();
       return;
     }
@@ -667,7 +728,7 @@ customElements.define('signal-event', class extends HTMLElement {
         this._runDirective(type, detail);
       } catch (err) {
         if (err instanceof ClosureMacroError) {
-          console.warn('signal-event: ' + err.message);
+          this._macroFailed(err);
           this.remove();
           return;
         }
@@ -687,6 +748,13 @@ customElements.define('signal-event', class extends HTMLElement {
     this.remove();
   }
 
+  // A macro that could not be expanded: a warning for a key that is missing, an
+  // error for a storage the browser blocks.
+  _macroFailed(err) {
+    if (err && err.blocked) console.error('signal-event: ' + err.message);
+    else console.warn('signal-event: ' + err.message);
+  }
+
   // Every data-* attribute, prefix stripped, kebab-case kept — the event detail
   // and the payload of the storage `set` directives.
   _dataPairs() {
@@ -699,18 +767,29 @@ customElements.define('signal-event', class extends HTMLElement {
 
   // Every key of `if-ss` / `if-ls` must exist in its storage, none of `if-not-ss` /
   // `if-not-ls` may. Evaluated when the signal fires (after any delay). A blocked
-  // storage counts as "no key".
+  // storage counts as "no key", and says so once per element with console.error.
+  // The storage is read only for a condition that names a key: a signal with no
+  // condition never touches it.
   _conditions() {
-    const check = (attr, storage, want) => {
+    let reported = false;
+    const check = (attr, which, want) => {
       for (const key of this._list(this.getAttribute(attr))) {
         let has = false;
-        try { has = storage.getItem(key) !== null; } catch (err) { has = false; }
+        try {
+          has = window[which].getItem(key) !== null;
+        } catch (err) {
+          has = false;
+          if (!reported) {
+            reported = true;
+            console.error('signal-event: ' + which + ' is blocked, its keys count as missing: ' + err);
+          }
+        }
         if (has !== want) return false;
       }
       return true;
     };
-    return check('if-ss', window.sessionStorage, true) && check('if-not-ss', window.sessionStorage, false) &&
-      check('if-ls', window.localStorage, true) && check('if-not-ls', window.localStorage, false);
+    return check('if-ss', 'sessionStorage', true) && check('if-not-ss', 'sessionStorage', false) &&
+      check('if-ls', 'localStorage', true) && check('if-not-ls', 'localStorage', false);
   }
 
   // The attribute, with its macros expanded when their source is enabled
@@ -746,6 +825,10 @@ customElements.define('signal-event', class extends HTMLElement {
       console.warn('signal-event: unknown type "' + type + '"');
       return;
     }
+    // The macros of key / pattern are expanded before the storage of the directive
+    // is touched: a macro that fails stops the whole signal (ClosureMacroError).
+    const listed = m[2] === 'clear' ? this._attr('key', false)
+      : m[2] === 'clear-wild' ? this._attr('pattern', false) : null;
     try {
       const storage = m[1] === 'session' ? window.sessionStorage : window.localStorage;
       switch (m[2]) {
@@ -754,7 +837,7 @@ customElements.define('signal-event', class extends HTMLElement {
           break;
         case 'clear': {
           // no key, nothing removed: emptying a storage is clear-wild pattern="*", on purpose
-          const keys = this._list(this._attr('key', false));
+          const keys = this._list(listed);
           if (keys.length === 0) {
             console.warn('signal-event: type "' + type + '" needs a key (to empty the storage use ' +
               m[1] + '-storage-clear-wild pattern="*")');
@@ -764,24 +847,23 @@ customElements.define('signal-event', class extends HTMLElement {
           break;
         }
         case 'clear-wild': {
-          const res = this._list(this._attr('pattern', false)).map(p =>
-            new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$'));
-          if (res.length === 0) {
+          // wildcards, the same as ClosureResponse's: closureWildMatch
+          const patterns = this._list(listed);
+          if (patterns.length === 0) {
             console.warn('signal-event: type "' + type + '" needs a pattern');
             break;
           }
           const toRemove = [];
           for (let i = 0; i < storage.length; i++) {
             const k = storage.key(i);
-            if (res.some(re => re.test(k))) toRemove.push(k);
+            if (patterns.some(p => closureWildMatch(p, k))) toRemove.push(k);
           }
           toRemove.forEach(k => storage.removeItem(k));
           break;
         }
       }
     } catch (err) {
-      if (err instanceof ClosureMacroError) throw err;
-      console.warn('signal-event: type "' + type + '" failed: ' + err);
+      console.error('signal-event: type "' + type + '" failed: ' + err);
     }
   }
 
@@ -1183,6 +1265,17 @@ class CredentialPwd extends HTMLElement {
   ].join('\n');
 
   connectedCallback() {
+    // A reset of the form empties the inner <input> only: the dots and the
+    // value kept here must follow it. Heard on document, where the event
+    // ends up, so the form may change while the element lives and a reset
+    // that a listener of the page cancelled is seen as cancelled.
+    if (!this._onFormReset) {
+      this._onFormReset = (e) => {
+        if (e.defaultPrevented || !this._input || e.target !== this._input.form) return;
+        this._reset();
+      };
+    }
+    document.addEventListener('reset', this._onFormReset);
     if (this._initialized) return;
     this._initialized = true;
     if (!document.getElementById(CredentialPwd._styleId)) {
@@ -1246,6 +1339,21 @@ class CredentialPwd extends HTMLElement {
     this.addEventListener('paste', (e) => this._onPaste(e));
   }
 
+  disconnectedCallback() {
+    document.removeEventListener('reset', this._onFormReset);
+  }
+
+  // Back to the state the element is loaded with: no value, and the
+  // placeholder of an existing password when it carries `has-value`.
+  _reset() {
+    this._value = '';
+    this._input.value = '';
+    this.pasted = false;
+    this.classList.remove('field-invalid');
+    this._hasValue = this.hasAttribute('has-value');
+    this._display.textContent = this._hasValue ? '\u25CF\u25CF\u25CF\u25CF\u25CF\u25CF' : '';
+  }
+
   static get observedAttributes() { return ['name', 'required', 'readonly']; }
 
   attributeChangedCallback(attr, _, val) {
@@ -1307,12 +1415,14 @@ class CredentialPwd extends HTMLElement {
         // Behave like a native <input type=password>: Enter performs the
         // form's implicit submission — click the default submit button if
         // there is one, else submit the form directly. No closure coupling.
-        const defBtn = form.querySelector(
+        // The methods of the prototypes: a control of the form called
+        // `querySelector`, `requestSubmit` or `submit` shadows its own.
+        const defBtn = Element.prototype.querySelector.call(form,
           'button[type="submit"], input[type="submit"], button:not([type])'
         );
         if (defBtn) { defBtn.click(); return; }
-        if (form.requestSubmit) form.requestSubmit();
-        else form.submit();
+        if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
+        else HTMLFormElement.prototype.submit.call(form);
       } else {
         this._focusNext();
       }
@@ -1412,7 +1522,12 @@ class BtnGrid extends HTMLElement {
   _render() {
     // Sanitize to a positive integer: a junk value (e.g. cols="banana")
     // would otherwise emit `repeat(banana, 1fr)` and break the layout.
-    const cols = Math.max(1, parseInt(this.getAttribute('cols'), 10) || 3);
+    // As documented: what is not an integer ("2.5", "2abc", nothing) is the
+    // default 3, and an integer below 1 is 1. Read as a number, not with
+    // parseInt, which would take the 2 of "2.5" and lose a 0 to `|| 3`.
+    const raw = (this.getAttribute('cols') || '').trim();
+    const n = raw === '' ? NaN : Number(raw);
+    const cols = Number.isInteger(n) ? Math.max(1, n) : 3;
     // no-icon implies compact text-only buttons: the card sizing
     // (110px min-height, 28px padding) is designed around the icon
     const noIcon = this.hasAttribute('no-icon')
@@ -1476,9 +1591,10 @@ var ClosureResponse = {
     var cr = tmp.querySelector('closure-response');
     if (!cr) return null;
 
-    // Raw: don't parse, pass through
+    // Raw: what it holds is content, not a response — it takes the place
+    // of the element, as written, and nothing in it is executed
     if (cr.hasAttribute('raw')) {
-      cr.remove();
+      cr.replaceWith.apply(cr, Array.from(cr.childNodes));
       return { handled: false, html: tmp.innerHTML };
     }
 
@@ -1547,12 +1663,13 @@ var ClosureResponse = {
   _processSection: function(section, closure) {
     var html = section.innerHTML;
 
-    // Raw: pass content as-is, no processing
+    // Raw: pass content as-is, no processing — written straight into the
+    // target, whatever it is: a <target-closure>'s loadContent would run
+    // the response the section holds
     if (section.hasAttribute('raw')) {
       var targets = this._resolveTargets(section);
       for (var i = 0; i < targets.length; i++) {
-        if (targets[i].loadContent) targets[i].loadContent(html);
-        else targets[i].innerHTML = html;
+        targets[i].innerHTML = html;
       }
       return;
     }
@@ -1728,10 +1845,18 @@ var ClosureResponse = {
 
     // --- Forms ---
     case 'reset-form':
-      targets.forEach(function(el) { if (el.reset) el.reset(); });
+      // a form: the method of the prototype — a control of the form called
+      // `reset` (or `submit`, below) shadows the one of the element
+      targets.forEach(function(el) {
+        if (el instanceof HTMLFormElement) HTMLFormElement.prototype.reset.call(el);
+        else if (el.reset) el.reset();
+      });
       break;
     case 'submit-form':
-      targets.forEach(function(el) { if (el.submit) el.submit(); });
+      targets.forEach(function(el) {
+        if (el instanceof HTMLFormElement) HTMLFormElement.prototype.submit.call(el);
+        else if (el.submit) el.submit();
+      });
       break;
     case 'focus':
       if (targets.length) targets[0].focus();
@@ -1770,6 +1895,14 @@ var ClosureResponse = {
       });
       break;
 
+    case 'delay':
+      // the queue deals with it (processNext); one with no pause to make
+      // ends up here and is nothing to do
+      break;
+
+    default:
+      // a type nobody knows, or none: say so, and go on with the rest
+      console.warn('closure-response: unknown type "' + type + '"');
     }
   },
 
@@ -1809,19 +1942,21 @@ var ClosureResponse = {
 
     var pattern = item.getAttribute('pattern');
     var regex = item.getAttribute('regex');
-    var re = null;
+    var matches = null;
 
     if (pattern) {
-      re = new RegExp('^' + pattern.replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+      // a wildcard, not a regular expression: closureWildMatch
+      matches = function(k) { return closureWildMatch(pattern, k); };
     } else if (regex) {
-      re = new RegExp(regex);
+      var re = new RegExp(regex);
+      matches = function(k) { return re.test(k); };
     }
 
-    if (re) {
+    if (matches) {
       var toRemove = [];
       for (var i = 0; i < storage.length; i++) {
         var k = storage.key(i);
-        if (re.test(k)) toRemove.push(k);
+        if (matches(k)) toRemove.push(k);
       }
       toRemove.forEach(function(k) { storage.removeItem(k); });
     }
@@ -1838,10 +1973,9 @@ var ClosureResponse = {
     }
 
     if (pattern) {
-      var re = new RegExp('^' + pattern.replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
       document.cookie.split(';').forEach(function(c) {
         var name = c.split('=')[0].trim();
-        if (re.test(name)) {
+        if (closureWildMatch(pattern, name)) {
           document.cookie = name + '=; max-age=0; path=' + path;
         }
       });
@@ -2004,10 +2138,13 @@ class TargetClosure extends HTMLElement {
     var result = ClosureResponse.process(html, this);
     
     if (result) {
-      if (result.handled) return;
+      // the dirty-show of what arrived takes the state of the closure
+      // (a section may have written inside it)
+      if (result.handled) { this._updateDirtyVisibility(); return; }
       html = result.html;
     }
     this.innerHTML = html;
+    this._updateDirtyVisibility();
   }
 
   _findTemplate(name) {
@@ -2481,13 +2618,16 @@ class ClosureTemplate extends HTMLElement {
       var name = all[i].getAttribute('name') || '';
       var value = all[i].getAttribute('value') || '';
       if (all[i].hasAttribute('enable-macro')) {
-        // <ss:key> / <ls:key> in value; a missing key drops this field, the request goes on
+        // <ss:key> / <ls:key> in value. A macro that cannot be expanded — its key is
+        // missing, or the browser blocks the storage — leaves the whole value as it is
+        // written: the field is sent, macro and all, so the server sees it was not resolved.
         try {
           value = closureExpandMacros(value, all[i].getAttribute('enable-macro'), false);
         } catch (err) {
           if (!(err instanceof ClosureMacroError)) throw err;
-          console.warn('closure-template: template-field "' + name + '" dropped: ' + err.message);
-          continue;
+          var said = 'closure-template: template-field "' + name + '" sent as written: ' + err.message;
+          if (err.blocked) console.error(said);
+          else console.warn(said);
         }
       }
       var item = { name: name, value: value };
@@ -3533,6 +3673,8 @@ class ClosureSelect extends HTMLElement {
     this.shadowRoot.appendChild(style);
     this.shadowRoot.appendChild(select);
     this.refresh();
+    // in a page still loading the <option>s arrive after this
+    closureWhileParsing(this, () => this.refresh());
     select.addEventListener('change', () => this._onChange());
   }
 
@@ -3580,8 +3722,10 @@ class ClosureSelect extends HTMLElement {
   // Form participation only with a name (a nameless select is not a field).
   _syncFormValue() {
     if (!this._internals) return;
-    if (this.hasAttribute('name')) this._internals.setFormValue(this.value);
-    else this._internals.setFormValue(null);
+    // Always handed over: the browser reads the `name` when the form is
+    // sent, and sends nothing without one — as with a native control, a
+    // name set, changed or removed later needs nothing from here.
+    this._internals.setFormValue(this.value);
   }
 
   get value() { return this._select ? this._select.value : ''; }
@@ -4942,14 +5086,18 @@ class StatusPart extends HTMLElement {
     var stretchable = lastRow.filter(function(c) { return c.hasAttribute('stretch-priority'); });
     if (!stretchable.length) return;
 
-    // Sort by priority (lower = stretch first)
-    stretchable.sort(function(a, b) {
-      return (parseInt(a.getAttribute('stretch-priority'), 10) || 999)
-           - (parseInt(b.getAttribute('stretch-priority'), 10) || 999);
-    });
-
-    // Stretch: distribute remaining space
-    stretchable.forEach(function(c) { c.style.flex = '1'; });
+    // Only one stretches: the one with the lowest priority, and of two with
+    // the same, the first in the page. A 0 is a priority like any other;
+    // only what is not a number goes last.
+    var priority = function(c) {
+      var n = parseInt(c.getAttribute('stretch-priority'), 10);
+      return isNaN(n) ? 999 : n;
+    };
+    var chosen = stretchable[0];
+    for (var i = 1; i < stretchable.length; i++) {
+      if (priority(stretchable[i]) < priority(chosen)) chosen = stretchable[i];
+    }
+    chosen.style.flex = '1';
   }
 }
 
@@ -5222,6 +5370,14 @@ class StatusKv extends HTMLElement {
     }
     this._valEl = valEl;
     this.appendChild(valEl);
+    // in a page still loading the content arrives after this, added next
+    // to the spans: it is the value, so it goes inside
+    var self = this;
+    closureWhileParsing(this, function() {
+      Array.from(self.childNodes).forEach(function(n) {
+        if (n !== keyEl && n !== valEl) valueEl.appendChild(n);
+      });
+    });
 
     applyWidthRange(this);
   }
@@ -5571,7 +5727,7 @@ class ClosureFilterBar extends HTMLElement {
 customElements.define('closure-filter-bar', ClosureFilterBar);
 
 
-['grid-col', 'grid-card', 'grid-footer-buttons', 'g-row', 'g-col', 'g-detail', 'grid-key', 'query-definition', 'query-param',
+['grid-col', 'grid-col-pk', 'grid-card', 'grid-footer-buttons', 'g-row', 'g-col', 'g-detail', 'grid-key', 'query-definition', 'query-param',
  'on-no-results', 'on-fetch-error', 'grid-layout', 'filter-preset',
  'filter-set-value-btn'].forEach(tag => {
   if (!customElements.get(tag)) {
@@ -5583,6 +5739,8 @@ customElements.define('closure-filter-bar', ClosureFilterBar);
 
 
 class ClosureDataGrid extends HTMLElement {
+  // The keys that move the row (Home and End, with Ctrl)
+  static _navKeys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'];
   static _styleId = 'closure-data-grid-default-style';
   static _style = [
     'closure-data-grid { display: block; outline: none; }',
@@ -5641,6 +5799,8 @@ class ClosureDataGrid extends HTMLElement {
       // Reconnect: restore the global listeners/observers dropped on disconnect
       if (this._onDocClick) document.addEventListener('click', this._onDocClick);
       if (this._onDocKeydown) document.addEventListener('keydown', this._onDocKeydown);
+      if (this._onDocKeyup) document.addEventListener('keyup', this._onDocKeyup);
+      if (this._onWinBlur) window.addEventListener('blur', this._onWinBlur);
       if (this._onWinResize) window.addEventListener('resize', this._onWinResize);
       if (this._onScrollClosePanels) window.addEventListener('scroll', this._onScrollClosePanels, { capture: true, passive: true });
       // Observers only once the grid is built — _wrap is set in _build
@@ -5676,6 +5836,10 @@ class ClosureDataGrid extends HTMLElement {
   disconnectedCallback() {
     if (this._onDocClick) document.removeEventListener('click', this._onDocClick);
     if (this._onDocKeydown) document.removeEventListener('keydown', this._onDocKeydown);
+    if (this._onDocKeyup) document.removeEventListener('keyup', this._onDocKeyup);
+    if (this._onWinBlur) window.removeEventListener('blur', this._onWinBlur);
+    // Out of the page the release of a key is not heard: no key counts as down
+    this._navKey = '';
     if (this._onWinResize) window.removeEventListener('resize', this._onWinResize);
     if (this._onScrollClosePanels) window.removeEventListener('scroll', this._onScrollClosePanels, { capture: true });
     if (this._masterEl && this._onMasterEvent) {
@@ -5696,7 +5860,12 @@ class ClosureDataGrid extends HTMLElement {
     this._readDefinitions();
     this._currentPage = 1;
     this._selectedIdx = 0;
+    this._selectedAbs = 0;
     this._kbNav = false;
+    // The keyboard: the navigation key that is down ('' when none), and the
+    // row it moved to without saying row-select yet (see _selectRow)
+    this._navKey = '';
+    this._owedSelect = null;
     this._filters = {};
     this._ROW_H = 34;
 
@@ -5976,6 +6145,7 @@ class ClosureDataGrid extends HTMLElement {
         this._keepPlace = null;
         this._currentPage = keep ? Math.min(keep.page, this.totalPages) : 1;
         this._selectedIdx = 0;
+        this._selectedAbs = (this._currentPage - 1) * this.pageSize;
         if (keep) this._pendingFocusIdx = keep.idx;
         this._renderPage();
         this._syncColWidths();
@@ -5989,7 +6159,8 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _fetchDynamic() {
+  // `byKey`: the keyboard asked for the page (see _keyPage)
+  _fetchDynamic(byKey) {
     const qd = this._queryDef;
     const params = this._resolveParams();
     const url = qd.url;
@@ -6006,10 +6177,16 @@ class ClosureDataGrid extends HTMLElement {
     }
 
     const seq = this._fetchSeq = (this._fetchSeq || 0) + 1;
+    // A page is on its way: a key kept down asks for no other one meanwhile
+    // (key-hold="page"). _keyFetch is the request a key made: the row its
+    // page lands on is told as the keyboard tells rows (see _selectRow)
+    this._fetching = true;
+    this._keyFetch = byKey ? seq : 0;
     fetch(fetchUrl, fetchOpts)
       .then(r => this._readQueryResponse(r))
       .then(resp => {
         if (seq !== this._fetchSeq) return; // a newer request superseded this one
+        this._fetching = false;
         // removed from the page while the request was in flight: the answer is
         // not painted nor announced; the grid asks again if it comes back
         if (!this.isConnected) { this._fetchLost = true; return; }
@@ -6028,12 +6205,13 @@ class ClosureDataGrid extends HTMLElement {
         if (res.select_index !== undefined && res.select_index >= 0) {
           this._pendingFocusIdx = res.select_index;
         }
-        this._renderPage(false, true);
+        this._renderPage(false, true, this._keyFetch === seq ? 'page' : '');
         this._syncColWidths();
       })
       .catch(err => {
         console.error('dynamic fetch error:', err);
         if (seq === this._fetchSeq) {
+          this._fetching = false;
           if (!this.isConnected) { this._fetchLost = true; return; }
           this._pendingFocusIdx = null; // don't let it leak into a later render
           this._showError(err.message);
@@ -6475,6 +6653,7 @@ class ClosureDataGrid extends HTMLElement {
     this._masterRow = row || null;
     this._currentPage = 1;
     this._selectedIdx = 0;
+    this._selectedAbs = 0;
 
     if (!this._masterRow) {
       if (this._detailKey) this._clearDetailFilterRows();
@@ -6541,6 +6720,7 @@ class ClosureDataGrid extends HTMLElement {
   _applyFilterMode() {
     this._currentPage = 1;
     this._selectedIdx = 0;
+    this._selectedAbs = 0;
     // Dynamic grids default to re-fetching with the live filter values —
     // their _allRows is empty, so local filtering would blank the grid
     const filterMode = this.getAttribute('filter') || (this._isDynamic ? 'fetch' : 'local');
@@ -6615,6 +6795,10 @@ class ClosureDataGrid extends HTMLElement {
     }
     const newTp = this.totalPages;
     if (this._currentPage > newTp) this._currentPage = newTp;
+    // A dynamic grid counts the place of a row from the page size, so the row
+    // it keeps gets another number with the new size. It is the same row:
+    // row-focus is not to announce it as another one.
+    if (this._isDynamic && keep >= 0) this._selectedAbs = (this._currentPage - 1) * ps + keep;
     this._renderPage();
     this._syncColWidths();
     this._updatePagination();
@@ -6740,7 +6924,8 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _goPage(dir) {
+  // `byKey`: the keyboard asked for the page (see _keyPage)
+  _goPage(dir, byKey) {
     const tp = this.totalPages;
     const newPage = dir === 'first' ? 1 : dir === 'last' ? tp : this._currentPage + dir;
     if (newPage < 1 || newPage > tp) return;
@@ -6749,15 +6934,29 @@ class ClosureDataGrid extends HTMLElement {
     if (this._isDynamic) {
       // Applied after the fetch renders (server select-index wins if set)
       this._pendingFocusIdx = focusLast ? this.pageSize - 1 : 0;
-      this._fetchDynamic();
+      this._fetchDynamic(byKey);
     } else {
-      this._renderPage(focusLast);
+      this._renderPage(focusLast, false, byKey ? 'local' : '');
       this._syncColWidths();
     }
   }
 
   // ---
-  _renderPage(focusLast, isDynamicData) {
+  // The keyboard asks for another page. A new press always gets it. A key
+  // kept down (a repetition) goes on by itself where the rows are all here.
+  // In a dynamic grid it asks the server for nothing (key-hold="stop", the
+  // default) or for one page at a time (key-hold="page"): none while one is
+  // on its way, and the key goes on from the page that comes.
+  _keyPage(dir, repeat) {
+    if (repeat && this._isDynamic &&
+        ((this.getAttribute('key-hold') || '').toLowerCase() !== 'page' || this._fetching)) return;
+    this._goPage(dir, true);
+  }
+
+  // ---
+  // `byKey`: the keyboard brought the page — 'local' with rows that were
+  // here, 'page' with a page that came from the server (see _selectRow)
+  _renderPage(focusLast, isDynamicData, byKey) {
     let pageRows;
     if (this._isDynamic) {
       // _rows always holds exactly the server's current page — slicing
@@ -6783,6 +6982,7 @@ class ClosureDataGrid extends HTMLElement {
 
     if (pageRows.length === 0) {
       this._selectedIdx = -1;
+      this._selectedAbs = -1;
       this._pendingFocusIdx = null;
       if (this._noResults) {
         const cell = document.createElement(this._isCard ? 'div' : 'td');
@@ -6798,10 +6998,9 @@ class ClosureDataGrid extends HTMLElement {
       return;
     }
 
+    // No click listener on the row: the body selects it (see _setupEvents)
     pageRows.forEach((row, i) => {
-      const tr = this._createRow(row, i);
-      tr.addEventListener('click', () => this._selectRow(i));
-      this._tbody.appendChild(tr);
+      this._tbody.appendChild(this._createRow(row, i));
     });
 
     // Focus row — a pending index (server select-index, or paging
@@ -6811,7 +7010,7 @@ class ClosureDataGrid extends HTMLElement {
       focusIdx = Math.max(0, Math.min(this._pendingFocusIdx, pageRows.length - 1));
       this._pendingFocusIdx = null;
     }
-    this._selectRow(focusIdx);
+    this._selectRow(focusIdx, byKey);
 
     this._updatePagination();
   }
@@ -6925,7 +7124,8 @@ class ClosureDataGrid extends HTMLElement {
           panel.addEventListener('beforetoggle', (e) => {
             if (e.newState === 'open') positionPanel();
           });
-          btn.addEventListener('click', () => { this._selectRow(i); });
+          // No listener of its own: the click goes on up to the body, which
+          // selects the row (see _setupEvents) before the browser opens the menu
         } else {
           btn.addEventListener('click', (e) => {
             e.stopPropagation(); this._selectRow(i);
@@ -7072,21 +7272,46 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _selectRow(idx) {
+  // The row at `idx` of the page becomes the current one. `byKey` says the
+  // keyboard put it there: 'local' with rows that were here, 'page' with a
+  // page that came from the server for a key. Any other way — a click, a
+  // first paint, a refresh — says row-select at once.
+  _selectRow(idx, byKey) {
     const rows = this._rowEls();
     // The "no results" placeholder is a row too. Never select it: it has no
     // backing row, so row-select would fire with row: undefined and break
     // consumers (e.g. <closure-row-viewer> reading row.id). Guarding here (not
     // just the click handler) also covers the keyboard / programmatic paths.
     if (rows[idx] && rows[idx].querySelector('.dg-no-results')) return;
-    const changed = this._selectedIdx !== idx;
     rows.forEach(r => r.classList.remove('focused'));
     if (rows[idx]) {
       rows[idx].classList.add('focused');
-      this._selectedIdx = idx;
       const ps = this.pageSize;
       const absIdx = (this._currentPage - 1) * ps + idx;
+      // The row with the focus is another one when its place in the whole
+      // list changes, not its place in the page: the first row of the next
+      // page is another row, and row-focus says so. _selectedAbs is the place
+      // in the whole list that goes with _selectedIdx, and is set wherever
+      // _selectedIdx is.
+      const changed = this._selectedAbs !== absIdx;
+      this._selectedIdx = idx;
+      this._selectedAbs = absIdx;
       const rowData = this._isDynamic ? this._rows[idx] : this._rows[absIdx];
+      if (byKey && this._selectWaits()) {
+        // The keyboard, with the key still down: row-focus tells each row it
+        // passes, and row-select is owed until the key is released
+        // (_sayOwedSelect). Nothing is owed for a row that did not change —
+        // unless its page came from the server, which brings other rows.
+        if (changed || byKey === 'page') this._owedSelect = { row: rowData, index: absIdx };
+        if (changed) {
+          this.dispatchEvent(new CustomEvent('row-focus', {
+            detail: { row: rowData, index: absIdx },
+            bubbles: true,
+          }));
+        }
+        return;
+      }
+      this._owedSelect = null;
       this.dispatchEvent(new CustomEvent('row-select', {
         detail: { row: rowData, index: absIdx },
         bubbles: true,
@@ -7101,10 +7326,40 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
+  // The keyboard says row-select when the key is released, so a key kept down
+  // goes through the rows saying row-focus only. It waits while a navigation
+  // key is down; with select-on="keydown" it never waits: row-select at
+  // each row, as a click.
+  _selectWaits() {
+    return !!this._navKey && (this.getAttribute('select-on') || '').toLowerCase() !== 'keydown';
+  }
+
+  // ---
+  // Says the row-select the keyboard owes, if it owes one: the key was
+  // released, or the grid lost the focus with the key down. What is owed is
+  // the row the keyboard moved to, kept as it was told in row-focus: the
+  // focus can leave while a page is being painted, when the selected row
+  // cannot be read.
+  _sayOwedSelect() {
+    const detail = this._owedSelect;
+    if (!detail) return;
+    this._owedSelect = null;
+    this.dispatchEvent(new CustomEvent('row-select', { detail, bubbles: true }));
+  }
+
+  // ---
+  // The focus left the grid, or the window lost it: the release of the key
+  // may never be heard here, so no key counts as down and what is owed is said
+  _keysLost() {
+    this._navKey = '';
+    this._sayOwedSelect();
+  }
+
+  // ---
   _moveFocus(idx) {
     const rows = this._rowEls();
     if (idx < 0 || idx >= rows.length) return false;
-    this._selectRow(idx);
+    this._selectRow(idx, 'local');
 
     // Scroll into view within body wrap
     const rowTop = rows[idx].offsetTop;
@@ -7256,6 +7511,7 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   _dispatchEmptySelection() {
+    this._owedSelect = null;
     this.dispatchEvent(new CustomEvent('row-select', {
       detail: { row: null, index: -1 },
       bubbles: true,
@@ -7399,7 +7655,12 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   _setupEvents() {
-    // Click on body
+    // Click on body: the one place where a click selects a row, so that a
+    // click says row-select once wherever it lands in the row — a cell, a
+    // card, something inside them. It serves every row, also one painted
+    // again. The buttons the grid makes itself (a cell button, an item of an
+    // action menu) select their row on their own and stop the click, because
+    // they act on the selected row at once and the click gets here later.
     this._tbody.addEventListener('click', e => {
       const row = this._rowElOf(e.target);
       if (!row) return;
@@ -7460,6 +7721,15 @@ class ClosureDataGrid extends HTMLElement {
     // Keyboard
     this._onDocKeydown = e => {
       if (!this.contains(document.activeElement) && document.activeElement !== this) return;
+      // With the focus in a field the keyboard belongs to the field: neither
+      // the navigation nor the <grid-key> bindings act. The focused element of
+      // a component is looked for inside its shadow root (the <select> of a
+      // <closure-select>, a checkbox of a <closure-checkbox-tree>).
+      let focused = document.activeElement;
+      while (focused && focused.shadowRoot && focused.shadowRoot.activeElement) focused = focused.shadowRoot.activeElement;
+      if (focused && focused.closest &&
+          (focused.isContentEditable ||
+           focused.closest('input, textarea, select, closure-select, credential-pwd'))) return;
       const rows = this._rowEls();
       if (!rows.length) return;
       const lastIdx = rows.length - 1;
@@ -7472,6 +7742,8 @@ class ClosureDataGrid extends HTMLElement {
             if (gk.action === 'deselect') {
               rows.forEach(r => r.classList.remove('focused'));
               this._selectedIdx = -1;
+              this._selectedAbs = -1;
+              this._owedSelect = null;
               this.dispatchEvent(new CustomEvent('row-select', { detail: { row: null, index: -1 }, bubbles: true }));
               this.dispatchEvent(new CustomEvent('row-focus', { detail: { row: null, index: -1 }, bubbles: true }));
               return;
@@ -7483,34 +7755,56 @@ class ClosureDataGrid extends HTMLElement {
       }
 
       this._bodyTable.classList.add('kb-nav');
+      // A navigation key is down from here until it is released: meanwhile
+      // the row it moves says row-focus, and row-select waits (_selectRow).
+      // `e.repeat` tells a key kept down from a new press (_keyPage).
+      if (ClosureDataGrid._navKeys.indexOf(e.key) >= 0 &&
+          (e.ctrlKey || (e.key !== 'Home' && e.key !== 'End'))) this._navKey = e.key;
       switch (e.key) {
         case 'ArrowDown':
           e.preventDefault();
-          if (!this._moveFocus(this._selectedIdx + 1) && this._pagination) this._goPage(+1);
+          if (!this._moveFocus(this._selectedIdx + 1) && this._pagination) this._keyPage(+1, e.repeat);
           break;
         case 'ArrowUp':
           e.preventDefault();
-          if (!this._moveFocus(this._selectedIdx - 1) && this._pagination) this._goPage(-1);
+          if (!this._moveFocus(this._selectedIdx - 1) && this._pagination) this._keyPage(-1, e.repeat);
           break;
         case 'PageDown':
           e.preventDefault();
-          if (this._selectedIdx === lastIdx && this._pagination) this._goPage(+1);
+          if (this._selectedIdx === lastIdx && this._pagination) this._keyPage(+1, e.repeat);
           else this._moveFocus(lastIdx);
           break;
         case 'PageUp':
           e.preventDefault();
-          if (this._selectedIdx === 0 && this._pagination) this._goPage(-1);
+          if (this._selectedIdx === 0 && this._pagination) this._keyPage(-1, e.repeat);
           else this._moveFocus(0);
           break;
         case 'Home':
-          if (e.ctrlKey) { e.preventDefault(); this._goPage('first'); }
+          if (e.ctrlKey) { e.preventDefault(); this._keyPage('first', e.repeat); }
           break;
         case 'End':
-          if (e.ctrlKey) { e.preventDefault(); this._goPage('last'); }
+          if (e.ctrlKey) { e.preventDefault(); this._keyPage('last', e.repeat); }
           break;
       }
     };
     document.addEventListener('keydown', this._onDocKeydown);
+
+    // A navigation key is released: the keyboard says now the row-select it
+    // owes for the rows it went through. Heard on the document, wherever the
+    // focus is by then.
+    this._onDocKeyup = e => {
+      if (ClosureDataGrid._navKeys.indexOf(e.key) < 0) return;
+      if (e.key === this._navKey) this._navKey = '';
+      this._sayOwedSelect();
+    };
+    document.addEventListener('keyup', this._onDocKeyup);
+
+    // The focus leaves the grid, or the window loses it, with the key down
+    this.addEventListener('focusout', e => {
+      if (!e.relatedTarget || !this.contains(e.relatedTarget)) this._keysLost();
+    });
+    this._onWinBlur = () => this._keysLost();
+    window.addEventListener('blur', this._onWinBlur);
 
     // Filter change
     this.addEventListener('filter-change', e => {
@@ -7693,7 +7987,6 @@ class ClosureDataGrid extends HTMLElement {
     const oldTr = this._rowEls()[i];
     if (!row || !oldTr || oldTr.querySelector('.dg-no-results')) return;
     const tr = this._createRow(row, i);
-    tr.addEventListener('click', () => this._selectRow(i));
     if (oldTr.classList.contains('focused')) tr.classList.add('focused');
     if (this._isCard) {
       // A card painted again keeps open (or closed) what the user left so
@@ -7855,6 +8148,7 @@ class ClosureDataGrid extends HTMLElement {
   refresh(opts) {
     this._currentPage = 1;
     this._selectedIdx = 0;
+    this._selectedAbs = 0;
     // an id of 0 is an id
     if (opts && opts.goto != null && opts.goto !== '') this._gotoId = opts.goto;
     if (this._isDynamic) {
@@ -8858,9 +9152,11 @@ customElements.define('closure-checkbox-group', CheckboxGroup);
 class ClosureTab extends HTMLElement {
   static get observedAttributes() { return ['hidden', 'disabled', 'label', 'icon']; }
 
-  attributeChangedCallback() {
+  attributeChangedCallback(attr) {
     var bar = this.closest('closure-tab-bar');
-    if (bar && bar._built) bar._syncButtons();
+    if (!bar || !bar._built) return;
+    if (attr === 'hidden') bar._hiddenChanged(this);
+    bar._syncButtons();
   }
 }
 
@@ -8873,6 +9169,8 @@ class ClosureTabBar extends HTMLElement {
     'closure-tab-bar { display: block; }',
     'closure-tab { display: none; }',
     'closure-tab[active] { display: block; padding: 14px 16px; border: 1px solid var(--border, #e5e7eb); border-top: none; background: var(--tab-bg-active, #fff); border-radius: 0 0 4px 4px; }',
+    // after the rule of the active tab, to win over it: a hidden tab is never painted
+    'closure-tab[hidden] { display: none; }',
     'closure-tab-bar .ctb-bar { display: flex; gap: 0; border-bottom: 1px solid var(--border, #e5e7eb); margin-bottom: 0; }',
     'closure-tab-bar .ctb-btn { padding: 6px 14px; border: 1px solid var(--border, #e5e7eb); border-bottom: none; background: var(--tab-bg, #f5f5f5); cursor: pointer; font-family: var(--font, sans-serif); font-size: 13px; font-weight: 500; color: var(--text-muted, #6b7280); border-radius: 4px 4px 0 0; margin-right: -1px; position: relative; }',
     'closure-tab-bar .ctb-btn:hover { background: var(--tab-bg-hover, #e8e8e8); }',
@@ -8972,14 +9270,21 @@ class ClosureTabBar extends HTMLElement {
   }
 
   _applyShowSource(tab, visible) {
-    if (visible) {
-      tab.removeAttribute('hidden');
+    if (visible) tab.removeAttribute('hidden');
+    else tab.setAttribute('hidden', '');
+    this._hiddenChanged(tab);
+    this._syncButtons();
+  }
+
+  // The `hidden` of a tab changed — through show-source, or set by the page
+  // or by a response: keep the selection on a tab that is seen.
+  _hiddenChanged(tab) {
+    if (!tab.hasAttribute('hidden')) {
       // If nothing is active (e.g. every tab had been hidden), adopt the
       // reappearing one so it actually selects + fires tab-change.
       var any = this._getTabs().some(function(t) { return t.hasAttribute('active'); });
       if (!any) this.select(tab.getAttribute('name'));
     } else {
-      tab.setAttribute('hidden', '');
       // If this tab was active, hand off to the first still-visible tab.
       if (tab.hasAttribute('active')) {
         var tabs = this._getTabs();
@@ -8996,7 +9301,6 @@ class ClosureTabBar extends HTMLElement {
         }
       }
     }
-    this._syncButtons();
   }
 
   _getTabByName(name) {
@@ -9217,12 +9521,11 @@ class ClosureFormRow extends HTMLElement {
     '[density="xl"] { --cfr-font: 18px; --cfr-label-font: 14px; --cfr-padding: 10px 14px; --cfr-gap: 18px; --cfr-row-mb: 14px; --cfr-msg-font: 13px; --cfr-pwd-h: 40px; --cfr-pwd-lh: 24px; }',
     // Layout
     'closure-form-row { display: block; margin-bottom: var(--cfr-row-mb, 6px); }',
-    'closure-form-row .cfr-grid { display: grid; }',
-    'closure-form-row .cfr-flex { display: flex; }',
-    'closure-form-row[wrap] .cfr-flex { flex-wrap: wrap; }',
-    'closure-form-row[cfr-collapsed] { grid-template-columns: 1fr !important; }',
-    'closure-form-row[cfr-collapsed] .cfr-flex { flex-wrap: wrap; }',
-    'closure-form-row[cfr-collapsed] closure-form-field { flex: 1 0 100%; }',
+    // the row itself is the flex / grid container (_applyFlex, _applyGrid)
+    'closure-form-row[wrap] { flex-wrap: wrap; }',
+    'closure-form-row[cfr-collapsed] { grid-template-columns: 1fr !important; flex-wrap: wrap; }',
+    // !important: _applyFlex writes the flex of each field inline
+    'closure-form-row[cfr-collapsed] closure-form-field { flex: 1 0 100% !important; }',
     'closure-form-row[cfr-collapsed] closure-form-field[hide-on-collapse] { display: none; }',
     'closure-form-field { display: flex; flex-direction: column; min-width: 0; }',
     'closure-form-field[labels-side] { flex-direction: row; align-items: center; gap: var(--cfr-gap, 6px); }',
@@ -9588,6 +9891,10 @@ class FingerprintHands extends HTMLElement {
       if (this._onKey) this.addEventListener('keydown', this._onKey);
       if (this._onFocus) this.addEventListener('focus', this._onFocus);
       if (this._onBlur) this.addEventListener('blur', this._onBlur);
+      // fingers changed while it was out of the page were neither drawn
+      // nor handed to the form
+      this._render();
+      this._updateFormValue();
       return;
     }
     this._initialized = true;

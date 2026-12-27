@@ -141,6 +141,8 @@ class ClosureSelect extends HTMLElement {
     this.shadowRoot.appendChild(style);
     this.shadowRoot.appendChild(select);
     this.refresh();
+    // in a page still loading the <option>s arrive after this
+    closureWhileParsing(this, () => this.refresh());
     select.addEventListener('change', () => this._onChange());
   }
 
@@ -188,8 +190,10 @@ class ClosureSelect extends HTMLElement {
   // Form participation only with a name (a nameless select is not a field).
   _syncFormValue() {
     if (!this._internals) return;
-    if (this.hasAttribute('name')) this._internals.setFormValue(this.value);
-    else this._internals.setFormValue(null);
+    // Always handed over: the browser reads the `name` when the form is
+    // sent, and sends nothing without one — as with a native control, a
+    // name set, changed or removed later needs nothing from here.
+    this._internals.setFormValue(this.value);
   }
 
   get value() { return this._select ? this._select.value : ''; }

@@ -13,7 +13,8 @@ trivial implementation and are always loaded as a set.
 | `<grid-col>`         | column descriptor: `name`, `label`, `width`, `align`, `fill`, `type`, `map-data-id` |
 | `<grid-card>`        | the markup of one row (inside a `<template>`), filled from its fields with the binding attributes of `<closure-row-viewer>`: with it the grid paints every row as that card instead of as cells |
 | `<grid-footer-buttons>` | extra pagination footer buttons; `side="left|center|right"` |
-| `<grid-key>`         | per-row identity (text content is one or more `name`s, comma-separated) |
+| `<grid-col-pk>`      | the definition of the key of a row: its text is the name of the field, or of the fields separated by commas, that identify a row (`<grid-col-pk>id</grid-col-pk>`). A field needs no column to be named. It is a declaration only: today the grid does nothing with it |
+| `<grid-key>`         | a keyboard shortcut that acts on the selected row: `key`, `mode`, `url`, `bind`, `data-*`, `event`, `target-id`, `action` — see *Keyboard shortcuts* in `<closure-data-grid>`. It is not the key of a row: that is `<grid-col-pk>` |
 | `<grid-layout>`      | layout container: hoists `page-size`, `min-rows`, `max-rows`, `scroll="window\|continuous"` onto the grid (child value wins) |
 | `<g-row>`            | one row of inline data (contains `<g-col>` cells) |
 | `<g-col>`            | one cell inside `<g-row>`; `name="…"` matches a `<grid-col>` |
@@ -61,14 +62,18 @@ trivial implementation and are always loaded as a set.
 > for hot-reloaded mockup pages.
 
 > **Note:** none of these elements have any logic of their own. The
-> grid reads their attributes synchronously on initialise; mutating
-> them later does **not** trigger a re-read — call
-> `<closure-data-grid>`'s `refresh()` to re-evaluate.
+> grid reads them **once, when it starts**, and then removes them: the
+> markup written inside a `<closure-data-grid>` is replaced by what the
+> grid paints. From then on there is no definition to change — an
+> element added to a grid that already started (a `<grid-col>`, a
+> `<query-definition>`…) is not read, and `refresh()` reloads the data
+> only, never the definitions. To change them, write a new grid — see
+> *Changing the definitions* in `<closure-data-grid>`.
 
 ---
 %%>*/
 
-['grid-col', 'grid-card', 'grid-footer-buttons', 'g-row', 'g-col', 'g-detail', 'grid-key', 'query-definition', 'query-param',
+['grid-col', 'grid-col-pk', 'grid-card', 'grid-footer-buttons', 'g-row', 'g-col', 'g-detail', 'grid-key', 'query-definition', 'query-param',
  'on-no-results', 'on-fetch-error', 'grid-layout', 'filter-preset',
  'filter-set-value-btn'].forEach(tag => {
   if (!customElements.get(tag)) {

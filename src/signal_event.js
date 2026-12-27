@@ -31,7 +31,7 @@ family is browser storage (see *Directives*).
 | `no-cancel` | **special cases** — with `delay`, keep the timer running even if the node is removed (opts out of cancel-on-disconnect; the signal then fires from a detached node) |
 | `data-*`    | every `data-*` becomes a key of `event.detail`, with the `data-` prefix stripped; the key keeps its original kebab-case. The storage `set` directives write the same pairs |
 | `key="a,b"` | (`*-storage-clear`) the keys to remove, comma-separated; required |
-| `pattern="a*,b?"` | (`*-storage-clear-wild`) glob patterns of the keys to remove, comma-separated (`*` any run, `?` one character, anchored) |
+| `pattern="a*,b?"` | (`*-storage-clear-wild`) wildcard patterns of the keys to remove, comma-separated: `*` is any run, `?` one character and every other character itself; each must match the whole key |
 | `url="x"` | (`redirect`) where to navigate |
 | `history="push\|replace"` | (`redirect`) `push` (default) adds a history entry (`location.assign`); `replace` substitutes the current one (`location.replace`), so the page that carried the signal is gone from the history |
 | `if-ss="a,b"` / `if-ls="a,b"` | run only when every listed key exists in sessionStorage / localStorage; otherwise the element does nothing (no directive, no event) and removes itself silently |
@@ -44,7 +44,7 @@ family is browser storage (see *Directives*).
 |---|---|
 | `session-storage-set` / `local-storage-set` | every `data-*` pair is written to the storage: `data-sid="x"` → `storage.sid = "x"` (prefix stripped, kebab-case kept) |
 | `session-storage-clear` / `local-storage-clear` | removes the keys listed in `key` (comma-separated); without `key` it removes **nothing** (`console.warn`) |
-| `session-storage-clear-wild` / `local-storage-clear-wild` | removes every key matching one of the `pattern` globs (same glob as `ClosureResponse`'s `remove-*-storage pattern`); `pattern="*"` empties the storage, the one deliberate way to do it |
+| `session-storage-clear-wild` / `local-storage-clear-wild` | removes every key matching one of the `pattern` wildcards (the same as `ClosureResponse`'s `remove-*-storage pattern`); `pattern="*"` empties the storage, the one deliberate way to do it |
 | `redirect` | navigates to `url`; `history` picks `location.assign` (push, default) or `location.replace` |
 
 ## Macros
@@ -64,12 +64,22 @@ within a URL, as one would do by hand in an `href`); add `:raw`
 Everywhere else the value goes in as is. Each source must be enabled by its
 own token (`enable-macro="ss"` leaves `<ls:…>` literal). A macro whose key
 does not exist in the storage logs `console.warn` and **nothing runs**:
-neither the directive nor the event; the element still removes itself.
+neither the directive nor the event; the element still removes itself. A
+macro whose storage the browser blocks does the same, with an error in the
+console (`console.error`) instead of a warning.
 
 An unknown `type` logs `console.warn` and does nothing (the event, if any,
-still fires). Storage access is guarded: a browser that blocks storage
-(private window, disabled site data) logs the failure and the element still
-removes itself.
+still fires).
+
+A browser may block storage (private window, disabled site data). A signal
+that does not use the storage is not touched by that: it fires as always.
+One that does says so with an **error in the console** (`console.error`),
+and still removes itself:
+
+- a storage directive does nothing; its event, if any, still fires;
+- in a condition the blocked storage counts as "no key": `if-ss` / `if-ls`
+  fail, so nothing runs, and `if-not-ss` / `if-not-ls` hold, so the directive
+  and the event run.
 
 ## Example
 
@@ -205,8 +215,8 @@ customElements.define('signal-event', class extends HTMLElement {
     try {
       detail = this._dataPairs();
     } catch (err) {
-      // a macro pointed at a missing key: nothing runs (see _macro)
-      console.warn('signal-event: ' + err.message);
+      // a macro pointed at a missing key, or at a blocked storage: nothing runs (see _macro)
+      this._macroFailed(err);
       this.remove();
       return;
     }
@@ -218,7 +228,7 @@ customElements.define('signal-event', class extends HTMLElement {
         this._runDirective(type, detail);
       } catch (err) {
         if (err instanceof ClosureMacroError) {
-          console.warn('signal-event: ' + err.message);
+          this._macroFailed(err);
           this.remove();
           return;
         }
@@ -238,6 +248,13 @@ customElements.define('signal-event', class extends HTMLElement {
     this.remove();
   }
 
+  // A macro that could not be expanded: a warning for a key that is missing, an
+  // error for a storage the browser blocks.
+  _macroFailed(err) {
+    if (err && err.blocked) console.error('signal-event: ' + err.message);
+    else console.warn('signal-event: ' + err.message);
+  }
+
   // Every data-* attribute, prefix stripped, kebab-case kept — the event detail
   // and the payload of the storage `set` directives.
   _dataPairs() {
@@ -250,18 +267,29 @@ customElements.define('signal-event', class extends HTMLElement {
 
   // Every key of `if-ss` / `if-ls` must exist in its storage, none of `if-not-ss` /
   // `if-not-ls` may. Evaluated when the signal fires (after any delay). A blocked
-  // storage counts as "no key".
+  // storage counts as "no key", and says so once per element with console.error.
+  // The storage is read only for a condition that names a key: a signal with no
+  // condition never touches it.
   _conditions() {
-    const check = (attr, storage, want) => {
+    let reported = false;
+    const check = (attr, which, want) => {
       for (const key of this._list(this.getAttribute(attr))) {
         let has = false;
-        try { has = storage.getItem(key) !== null; } catch (err) { has = false; }
+        try {
+          has = window[which].getItem(key) !== null;
+        } catch (err) {
+          has = false;
+          if (!reported) {
+            reported = true;
+            console.error('signal-event: ' + which + ' is blocked, its keys count as missing: ' + err);
+          }
+        }
         if (has !== want) return false;
       }
       return true;
     };
-    return check('if-ss', window.sessionStorage, true) && check('if-not-ss', window.sessionStorage, false) &&
-      check('if-ls', window.localStorage, true) && check('if-not-ls', window.localStorage, false);
+    return check('if-ss', 'sessionStorage', true) && check('if-not-ss', 'sessionStorage', false) &&
+      check('if-ls', 'localStorage', true) && check('if-not-ls', 'localStorage', false);
   }
 
   // The attribute, with its macros expanded when their source is enabled
@@ -297,6 +325,10 @@ customElements.define('signal-event', class extends HTMLElement {
       console.warn('signal-event: unknown type "' + type + '"');
       return;
     }
+    // The macros of key / pattern are expanded before the storage of the directive
+    // is touched: a macro that fails stops the whole signal (ClosureMacroError).
+    const listed = m[2] === 'clear' ? this._attr('key', false)
+      : m[2] === 'clear-wild' ? this._attr('pattern', false) : null;
     try {
       const storage = m[1] === 'session' ? window.sessionStorage : window.localStorage;
       switch (m[2]) {
@@ -305,7 +337,7 @@ customElements.define('signal-event', class extends HTMLElement {
           break;
         case 'clear': {
           // no key, nothing removed: emptying a storage is clear-wild pattern="*", on purpose
-          const keys = this._list(this._attr('key', false));
+          const keys = this._list(listed);
           if (keys.length === 0) {
             console.warn('signal-event: type "' + type + '" needs a key (to empty the storage use ' +
               m[1] + '-storage-clear-wild pattern="*")');
@@ -315,24 +347,23 @@ customElements.define('signal-event', class extends HTMLElement {
           break;
         }
         case 'clear-wild': {
-          const res = this._list(this._attr('pattern', false)).map(p =>
-            new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$'));
-          if (res.length === 0) {
+          // wildcards, the same as ClosureResponse's: closureWildMatch
+          const patterns = this._list(listed);
+          if (patterns.length === 0) {
             console.warn('signal-event: type "' + type + '" needs a pattern');
             break;
           }
           const toRemove = [];
           for (let i = 0; i < storage.length; i++) {
             const k = storage.key(i);
-            if (res.some(re => re.test(k))) toRemove.push(k);
+            if (patterns.some(p => closureWildMatch(p, k))) toRemove.push(k);
           }
           toRemove.forEach(k => storage.removeItem(k));
           break;
         }
       }
     } catch (err) {
-      if (err instanceof ClosureMacroError) throw err;
-      console.warn('signal-event: type "' + type + '" failed: ' + err);
+      console.error('signal-event: type "' + type + '" failed: ' + err);
     }
   }
 

@@ -52,9 +52,11 @@ The parent bar listens to attribute changes (`hidden`, `disabled`,
 class ClosureTab extends HTMLElement {
   static get observedAttributes() { return ['hidden', 'disabled', 'label', 'icon']; }
 
-  attributeChangedCallback() {
+  attributeChangedCallback(attr) {
     var bar = this.closest('closure-tab-bar');
-    if (bar && bar._built) bar._syncButtons();
+    if (!bar || !bar._built) return;
+    if (attr === 'hidden') bar._hiddenChanged(this);
+    bar._syncButtons();
   }
 }
 

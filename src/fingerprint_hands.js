@@ -126,6 +126,10 @@ class FingerprintHands extends HTMLElement {
       if (this._onKey) this.addEventListener('keydown', this._onKey);
       if (this._onFocus) this.addEventListener('focus', this._onFocus);
       if (this._onBlur) this.addEventListener('blur', this._onBlur);
+      // fingers changed while it was out of the page were neither drawn
+      // nor handed to the form
+      this._render();
+      this._updateFormValue();
       return;
     }
     this._initialized = true;

@@ -105,12 +105,11 @@ class ClosureFormRow extends HTMLElement {
     '[density="xl"] { --cfr-font: 18px; --cfr-label-font: 14px; --cfr-padding: 10px 14px; --cfr-gap: 18px; --cfr-row-mb: 14px; --cfr-msg-font: 13px; --cfr-pwd-h: 40px; --cfr-pwd-lh: 24px; }',
     // Layout
     'closure-form-row { display: block; margin-bottom: var(--cfr-row-mb, 6px); }',
-    'closure-form-row .cfr-grid { display: grid; }',
-    'closure-form-row .cfr-flex { display: flex; }',
-    'closure-form-row[wrap] .cfr-flex { flex-wrap: wrap; }',
-    'closure-form-row[cfr-collapsed] { grid-template-columns: 1fr !important; }',
-    'closure-form-row[cfr-collapsed] .cfr-flex { flex-wrap: wrap; }',
-    'closure-form-row[cfr-collapsed] closure-form-field { flex: 1 0 100%; }',
+    // the row itself is the flex / grid container (_applyFlex, _applyGrid)
+    'closure-form-row[wrap] { flex-wrap: wrap; }',
+    'closure-form-row[cfr-collapsed] { grid-template-columns: 1fr !important; flex-wrap: wrap; }',
+    // !important: _applyFlex writes the flex of each field inline
+    'closure-form-row[cfr-collapsed] closure-form-field { flex: 1 0 100% !important; }',
     'closure-form-row[cfr-collapsed] closure-form-field[hide-on-collapse] { display: none; }',
     'closure-form-field { display: flex; flex-direction: column; min-width: 0; }',
     'closure-form-field[labels-side] { flex-direction: row; align-items: center; gap: var(--cfr-gap, 6px); }',

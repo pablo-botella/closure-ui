@@ -39,7 +39,7 @@ go run .
   <grid-col name="city"   label="City" width="20%"></grid-col>
   <grid-col name="role"   label="Role"></grid-col>
   <grid-col name="active" label="Active" type="bool" width="80"></grid-col>
-  <grid-key>id</grid-key>
+  <grid-col-pk>id</grid-col-pk>
 
   <query-definition url="/api/people" method="POST">
     <query-param name="offset" bind="grid.offset"></query-param>
@@ -86,7 +86,7 @@ go run .
   <grid-col name="city"   label="City" width="20%"></grid-col>
   <grid-col name="role"   label="Role"></grid-col>
   <grid-col name="active" label="Active" type="bool" width="80"></grid-col>
-  <grid-key>id</grid-key>
+  <grid-col-pk>id</grid-col-pk>
 
   <query-definition url="/api/people" method="POST">
     <query-param name="offset" bind="grid.offset"></query-param>

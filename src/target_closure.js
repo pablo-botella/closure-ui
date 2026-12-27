@@ -119,6 +119,38 @@ of the form.
 *Save* posts `title=Tomato soup&op=save` to `/recipes/save`; *Delete* posts
 `title=Tomato soup&op=delete` to `/recipes/delete`.
 
+### The button of a `<form closure>` sent through a template
+
+That holds for a **captured** form. A `<form closure>` in a closure that has
+a `<closure-template>` is another thing: the request is built by the
+template, from the fields it gathers, so the `name` / `value` of the button
+that submitted the form are **not sent**, and its `formaction` /
+`formmethod` are not looked at.
+
+There the server is told what was pressed by a `<closure-btn>`: its `data-*`
+travel as fields, and its `ct-role` picks the `<template-url>` when each
+action has its own url. *Save* and *Delete* done that way:
+
+```html
+<target-closure group-behavior="combine-sections">
+  <closure-template name="recipe" send-behavior="fetch">
+    <template-url ct-role="save"   url="/recipes/save"></template-url>
+    <template-url ct-role="delete" url="/recipes/delete"></template-url>
+    <template-section standalone-inputs></template-section>
+  </closure-template>
+
+  <form closure>
+    <input name="title" value="Tomato soup">
+  </form>
+
+  <closure-btn ct-role="save"   data-op="save">Save</closure-btn>
+  <closure-btn ct-role="delete" data-op="delete">Delete</closure-btn>
+</target-closure>
+```
+
+*Save* posts `title=Tomato soup&op=save` to `/recipes/save`; *Delete* posts
+`title=Tomato soup&op=delete` to `/recipes/delete`.
+
 ### Captured GET forms
 
 A captured `method="GET"` form follows native HTML semantics: the form data
@@ -433,10 +465,13 @@ class TargetClosure extends HTMLElement {
     console.log('DBG loadContent: result=', result);
     /*<%% end %%>*/
     if (result) {
-      if (result.handled) return;
+      // the dirty-show of what arrived takes the state of the closure
+      // (a section may have written inside it)
+      if (result.handled) { this._updateDirtyVisibility(); return; }
       html = result.html;
     }
     this.innerHTML = html;
+    this._updateDirtyVisibility();
   }
 
   _findTemplate(name) {

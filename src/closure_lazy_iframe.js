@@ -1,6 +1,9 @@
 /*<%% note:
 # `<closure-lazy-iframe>`
 
+A frame that is loaded **sending fields to the server**, above all by POST.
+If you are not going to post, you can use a plain `<iframe>`.
+
 Collapsible iframe panel. Renders a header with a label and an
 expand/collapse chevron button; the body hosts an `<iframe>` whose
 `src` is **only assigned the first time the panel is expanded** — until
@@ -17,6 +20,33 @@ Light-DOM children are slotted into the body as a placeholder and stay
 visible until the iframe fires its first `load` (default placeholder:
 "Loading…").
 
+## How to use it
+
+The `data-*` of the element travel in a form submitted into the frame — in
+the body of a POST when the parameters do not belong in a URL. A page that
+sends nothing does not need the component: a plain `<iframe>` does that job.
+
+**Everything is declared up front.** `src`, the `data-*`, `post` and `name` are
+written in the markup, and the load happens once, the first time the panel
+is expanded. Changing the way it loads once the frame exists — adding
+`data-*` or `post` to a panel that was opened without them — is using it
+outside its purpose.
+
+The frame gets its name when it is created: the `name` of the component is
+copied to it, and without a `name` an internal one is generated only if, at
+that moment, the load goes through the form (fields present, or `post`). A
+panel opened with a bare `src` and no `name` has a frame without a name.
+
+> ⚠️ If fields or `post` are going to be added after the panel was opened
+> without them, give the component a `name`. Without it the form has no
+> frame to aim at, and the submit navigates **the page itself** instead of
+> the frame.
+
+A browser takes the name of a frame when the frame is created, and a change
+made afterwards is not taken. Changing `name` on the component therefore
+does nothing to a frame that exists: call `unload()` and expand the panel
+again, and the new frame is created with the new name.
+
 ## Attributes
 
 | Attribute | Description |
@@ -27,7 +57,7 @@ visible until the iframe fires its first `load` (default placeholder:
 | `iframe-title="x"` | copied to the iframe's `title` (accessibility) |
 | `data-*` / `section="x"` | form fields (`section_`-prefixed when `section` is set): when present, loading goes through a hidden form (shared `closureFreeSubmit()`) submitted **into** the named frame with the applicable method — GET (default): the fields become the frame url's query string; POST: they travel in the body. Without fields (and without `post`) the `src` is simply assigned |
 | `post` / `method="post"` | use **POST** for the frame-targeted form. For heavy server-generated reports whose parameters don't belong in a URL |
-| `name`, `allow`, `sandbox`, `referrerpolicy`, `allowfullscreen` | copied verbatim to the iframe when it is created. In `post` mode the frame needs a `name` — an internal one is generated if the attribute is absent |
+| `name`, `allow`, `sandbox`, `referrerpolicy`, `allowfullscreen` | copied verbatim to the iframe when it is created, and only then. A load that goes through the form (fields present, or `post`) needs a named frame — an internal name is generated if `name` is absent at that moment. See *How to use it* |
 
 ## Methods / properties
 
@@ -104,7 +134,9 @@ Consumed (with fallbacks):
 > present, or `post`), the write-through **re-submits** with the
 > current `data-*` values; on POST, `unload()` + expand re-POSTs —
 > inherent to POST navigation, as is the browser's confirm on a manual
-> frame reload.
+> frame reload. The write-through is for a panel that loads the way it
+> was declared: one opened without fields and given them later needs a
+> `name` — see *How to use it*.
 
 > **Note:** an initial `expanded` set in markup fires its `lzi-*` events
 > during upgrade, before page scripts can typically listen — read the

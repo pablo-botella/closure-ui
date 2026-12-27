@@ -3,8 +3,9 @@
 
 Paginated data table that can take its rows from inline markup or from
 a dynamic fetch. Renders a header, a scrollable body and pagination
-controls. Selection and focus are tracked separately so consumers like
-`<closure-row-viewer>` can react to either.
+controls. It has one current row and tells about it with two events,
+`row-focus` and `row-select`, so consumers like `<closure-row-viewer>`
+can follow either.
 
 Use it whenever a server (or inline markup) owns a list and the page just needs
 to **show, page and act on it**. The grid is display + interaction, not state:
@@ -35,7 +36,8 @@ Dynamic requests expect JSON by default. Set `response="g-row"` on
 |---|---|
 | `<grid-col>`        | column definition (`name`, `label`, `width`, `align`, `fill`, `type`, `map-data-id`) |
 | `<grid-card>`       | the markup of one row: every row is painted as that card instead of as cells — see *Card rows* |
-| `<grid-key>`        | per-row identity (composed of one or more `name`s) |
+| `<grid-col-pk>`     | the definition of the key of a row: the name of the field, or of the fields separated by commas, that identify it (`<grid-col-pk>id</grid-col-pk>`). A field needs no column to be named. It is a declaration only: today the grid does nothing with it |
+| `<grid-key>`        | a keyboard shortcut that acts on the selected row — see *Keyboard shortcuts*. It is not the key of a row: that is `<grid-col-pk>` |
 | `<grid-footer-buttons>` | extra buttons in the pagination footer (`side="left|center|right"`) |
 | `<grid-layout>`     | declarative container: hoists `page-size`, `min-rows`, `max-rows`, `scroll` onto the grid (child value wins over the host attribute) |
 | `<query-definition>`| dynamic-mode endpoint and defaults |
@@ -60,12 +62,21 @@ When `fill-reserve="N"` is used and the next sibling is a
 `<closure-row-viewer>`, `N` is treated as a minimum and the viewer's live
 height is also measured.
 
+## Keyboard attributes
+
+| Attribute | Description |
+|---|---|
+| `select-on="keyup\|keydown"` | when the keyboard says `row-select`. `keyup` (default): once, when the key is released. `keydown`: at each row the key moves to, while it is down — see *Selection vs focus* |
+| `key-hold="stop\|page"` | what a key kept down does when it reaches the edge of a page in a dynamic grid. `stop` (default): it stops there — while a key is kept down the grid asks the server for nothing. `page`: it goes on to the next page, one page at a time — see *A key kept down at the edge of a page* |
+
+A value that is none of these counts as the default.
+
 ## Master/detail
 
 | Attribute | Description |
 |---|---|
 | `detail-of="gridId"` | apply a filter from the selected row of another grid |
-| `detail-event="row-select"` | master event that triggers refresh (`row-select` by default) |
+| `detail-event="row-select"` | master event that triggers refresh (`row-select` by default). With the keyboard `row-select` comes when the key is released, so a detail that asks a server asks once, for the row the key ends on. `row-focus` comes for every row the key goes through: for a detail that asks nobody — see *Selection vs focus* |
 | `detail-rows="field.path"` | use an array already embedded in the selected master row instead of fetching |
 | `detail-key="field"` | child filter field written from the selected master row |
 | `detail-master-key="field"` | master row field to read; defaults to `detail-key` |
@@ -131,20 +142,147 @@ The child applies the filter locally:
 
 ## Selection vs focus
 
-| Action | Result | Event |
-|---|---|---|
-| Click / Tap | sets the **selected** row | `row-select` (detail: `{ row, index }`) |
-| Arrow Up / Down | moves the **focused** row | `row-focus` (detail: `{ row, index }`) |
-| Enter on focused | promotes focused → selected | `row-select` |
+A grid has **one current row**: the row painted as selected, the one
+`.selectedRow` returns, and the one a shortcut or a footer button acts on.
+A click and the keyboard both move it, at once. Two events tell the page
+about it, both with `detail: { row, index }`:
 
-Selected and focused indexes can differ — useful for "previewing" with
-the keyboard while the selection drives a side panel.
+| Event | Says |
+|---|---|
+| `row-focus`  | the current row is another one |
+| `row-select` | the current row was chosen: the user stopped on it |
+
+| Action | Events |
+|---|---|
+| Click / tap on a row | `row-select`, and `row-focus` when the row is another one |
+| Arrow Up / Down, Page Up / Page Down, Ctrl+Home / Ctrl+End | while the key is down, `row-focus` for each row it moves to; when it is released, one `row-select` with the row it ended on |
+| Enter | nothing by itself: it is free for a `<grid-key>` — see *Keyboard shortcuts* |
+
+So a tap of an arrow says `row-focus` when the key goes down and
+`row-select` when it comes up, and a key kept down goes through the rows
+saying `row-focus` for each one and `row-select` once, at the end. A key
+that moved nothing — Arrow Up on the first row — says nothing.
+
+**Which one to follow.** Whoever asks a server for something follows
+`row-select`: it comes once, for the row the user stops on. A detail grid
+does so by default (`detail-event`). Whoever only paints what it already
+has can follow `row-focus` and keep up with the key: a
+`<closure-row-viewer>` follows both, so it shows each row the key goes
+through.
+
+The `row-select` the keyboard owes for a key that is still down is also
+said, without waiting for the key, when the focus leaves the grid or the
+window loses it. A click says its own, and then nothing is owed.
+
+Whatever puts a row there without the keyboard — the first paint,
+`refresh()`, a filter, the page buttons of the footer, the mouse wheel —
+says `row-select` at once, as a click does.
+
+Going to another page emits `row-focus` with the row that takes the focus
+there, also when it sits in the same place of the page as the row before.
+Selecting again the row that has the focus emits no `row-focus`.
+
+`select-on="keydown"` is the special case: the keyboard says `row-select`
+at each row the key moves to, while it is down (and then `row-focus`), and
+nothing when it is released. It is for a page that needs `row-select` for
+every row the key goes through. The default, `select-on="keyup"`, is the
+one to keep where `row-select` asks a server: with `keydown`, a key kept
+down asks once per row.
+
+> **Note — with the focus in a field, the keyboard is the field's.** A row
+> can hold fields — a `<textarea>`, an `<input>`, a `<select>` in a
+> `<grid-card>`. While the focus is in one of them the grid does not act on
+> the keyboard: the arrows, Page Up / Page Down and Ctrl+Home / Ctrl+End
+> serve the field, and the keys of a `<grid-key>` are not run, so they can be
+> typed. Tab takes the focus out of the field, and the arrows move the row
+> again. A field is an `<input>` of any type, a `<textarea>`, a `<select>`,
+> an element with editable content, a `<closure-select>` and a
+> `<credential-pwd>`. With the focus on a button, on a `<closure-btn>` or on
+> the grid itself, the keyboard moves the rows as always.
+
+### A key kept down at the edge of a page
+
+Where the rows are all in the page, a key kept down goes on to the next
+page by itself. In a dynamic grid the next page has to be asked for:
+
+| On the last row of the page | Effect |
+|---|---|
+| a new press of the key | asks for the next page |
+| the key kept down, `key-hold="stop"` (default) | stops there: **while a key is kept down the grid asks the server for nothing**. Release the key and press it again to go on |
+| the key kept down, `key-hold="page"` | goes on, one page at a time: it asks for the next page, asks for no other one while that page is on its way, and goes on from it when it comes |
+
+The same holds going up from the first row, and for Page Up / Page Down
+and Ctrl+Home / Ctrl+End: a new press asks for its page, and the key kept
+down follows `key-hold`. `key-hold` is independent of `select-on`.
+
+The `row-select` of a page the keyboard asked for comes when the key is
+released, if it is still down when the page is painted; otherwise, when
+the page is painted.
+
+## Keyboard shortcuts
+
+A `<grid-key>` is a **keyboard shortcut**: a key that, pressed while the
+focus is in the grid, does something with the selected row. It is not the
+key of a row — it names keys of the keyboard, not fields; the key of a row
+is declared with `<grid-col-pk>`.
+
+```html
+<closure-data-grid id="users" page-size="10">
+  <grid-col name="username" label="User"></grid-col>
+
+  <grid-key key="Enter,dblclick" mode="dialog" url="/admin/users/view" bind="id"></grid-key>
+  <grid-key key="ctrl+e" url="/admin/users/edit" bind="id" data-from="list"></grid-key>
+  <grid-key key="Delete" mode="event" event="ask-delete" bind="id,username"></grid-key>
+  <grid-key key="Escape" action="deselect"></grid-key>
+
+  <query-definition url="/admin/users/page"></query-definition>
+</closure-data-grid>
+```
+
+*Enter*, or a double click on a row, posts `id` to `/admin/users/view` and
+shows the answer in a lightbox. *Ctrl+E* posts `from=list` and `id` to
+`/admin/users/edit`, and the browser goes to the answer. *Delete* raises
+`ask-delete` on the grid. *Escape* leaves no row selected.
+
+| Attribute | Description |
+|---|---|
+| `key="a,b"` | the keys that run it, separated by commas — see *Writing a key* below |
+| `mode="x"` | what it does: `navigate` (default), `dialog`, `refresh` or `event` |
+| `url="x"` | where `navigate`, `dialog` and `refresh` post |
+| `bind="a,b"` | fields of the selected row to send, each under its own name. A field the row lacks is not sent |
+| `data-*` | fixed fields to send, the `data-` prefix stripped. They go before the fields of `bind` |
+| `event="x"` | with `mode="event"`: the name of the event (default `row-action`) |
+| `target-id="x"` | with `mode="event"`: the element the event is dispatched at (default: the grid) |
+| `action="deselect"` | instead of all the above: the key leaves no row selected (`row-select` and `row-focus` with `row: null`) |
+
+| `mode` | Effect |
+|---|---|
+| `navigate` | posts the fields to `url` as a form: the browser goes to the answer |
+| `dialog`   | posts the fields to `url` and shows the answer in a `<closure-lightbox>` made for it, removed when it closes |
+| `refresh`  | posts the fields to `url` and then reloads the grid (`refresh()`) |
+| `event`    | sends nothing: dispatches a bubbling event with `detail: { action, row, params }` — `row` is the selected row, `params` the fields (`data-*` and `bind`), `action` the value of `data-action` |
+
+**Writing a key.** A key is written as the browser names it (`Enter`,
+`Delete`, `Escape`, `F2`, `e`… — `KeyboardEvent.key`), in any case, and
+`space` is the space bar. Modifiers go before it, joined with `+`: `ctrl+e`,
+`ctrl+shift+d`, `alt+a`. They must match exactly: `e` does not run with Ctrl
+held, and `ctrl+e` does not run with Ctrl+Shift. `dblclick` in the list
+stands for a double click on a row, which selects that row first.
+
+> **Note:** a `<grid-key>` is looked at before the keys the grid uses itself,
+> so one on `PageDown` or on an arrow takes that key away from the
+> navigation. With the focus in a field of a row no `<grid-key>` runs — see
+> *Selection vs focus*.
+
+> **Note:** with no row selected there are no fields for `bind` to read: only
+> the `data-*` are sent, and `mode="event"` carries an empty `row`. In a grid
+> with no rows no `<grid-key>` runs.
 
 ## Methods
 
 | Method | Description |
 |---|---|
-| `refresh(opts)`        | reload data (`opts.goto = "<id>"` to scroll to a specific row after refresh) |
+| `refresh(opts)`        | reload the **data** (`opts.goto = "<id>"` to scroll to a specific row after refresh). The definitions — columns, row key, keyboard shortcuts, layout, queries, card, footer buttons — are not read again: see *Changing the definitions* |
 | `updateRow(data)`      | re-render the **selected** row in place from `data` (merged onto it) — no reload; no-op if nothing is selected |
 | `refreshRow(row)`      | ask the server for one row with the `single-row` query and put the answer in its place; with no argument, the selected row — see *Refreshing one row from the server* |
 | `expectReturn(mode, row)` | an action that opens another window was launched for `row`: when this window gets the user back, `refreshRow(row)` (`mode` `"row"`) or the page asked for again in place (`"all"`). A `<closure-row-viewer>` calls it for its `return-refresh` children |
@@ -154,12 +292,50 @@ the keyboard while the selection drives a side panel.
 
 | Event | Bubbles | Detail |
 |---|---|---|
-| `row-select` | yes | `{ row, index }` |
-| `row-focus`  | yes | `{ row, index }` |
+| `row-select` | yes | `{ row, index }` — the current row was chosen: a click, or the keyboard when the key is released — see *Selection vs focus* |
+| `row-focus`  | yes | `{ row, index }` — the current row is another one |
 | `row-update` | yes | `{ row, index }` — the data of a row changed in place (`updateRow`, `refreshRow`); `row` is the same object as before |
 | `filter-change` (handled, not fired) | — | accepted from a paired `<closure-filter-bar>` |
 | `refresh` (handled, not fired) | — | reloads the grid; `detail` is passed to `refresh()` (e.g. `goto`). Fired *at* the grid by id (`dispatch-event` / `signal-event`) |
 | `refresh-row` (handled, not fired) | — | re-renders the **selected** row from `detail` (a `data-row` JSON string, or the `data-*` fields). Ignores events bubbling from children |
+
+## Changing the definitions
+
+The children that configure a grid (`<grid-col>`, `<grid-col-pk>`,
+`<grid-key>`, `<grid-layout>`, `<query-definition>`, `<grid-card>`,
+`<grid-footer-buttons>`…) are read **once**, when the grid starts, and the
+grid then replaces them by what it paints. After that:
+
+- `refresh()` reloads the data and nothing else;
+- a definition added to the grid is not read, with or without `refresh()`;
+- taking the grid out of the page and putting the same element back does
+  not start it again.
+
+A grid with other columns is **another grid**: write a new
+`<closure-data-grid>` with the new markup and put it in the place of the
+old one.
+
+```html
+<div id="box">
+  <closure-data-grid id="users" page-size="10">
+    <grid-col name="username" label="User"></grid-col>
+    <query-definition url="/admin/users/page"></query-definition>
+  </closure-data-grid>
+</div>
+
+<script>
+  // the same grid, now with a second column
+  document.getElementById('users').outerHTML =
+    '<closure-data-grid id="users" page-size="10">' +
+    '  <grid-col name="username" label="User"></grid-col>' +
+    '  <grid-col name="role" label="Role"></grid-col>' +
+    '  <query-definition url="/admin/users/page"></query-definition>' +
+    '</closure-data-grid>';
+</script>
+```
+
+A server does the same by sending the new grid as the content of the
+element that holds it (a `<closure-response-section>`, a `set-html`).
 
 ## Refreshing after an edit
 
@@ -406,7 +582,7 @@ currently selected row:
   <grid-col name="username" label="User" width="20%"></grid-col>
   <grid-col name="role"     label="Role" width="15%" map-data-id="role-map"></grid-col>
   <grid-col name="active"   label="Status" width="10%" type="bool"></grid-col>
-  <grid-key>username</grid-key>
+  <grid-col-pk>username</grid-col-pk>
 
   <query-definition url="/admin/users.json"></query-definition>
   <on-no-results><p>No users.</p></on-no-results>
@@ -514,6 +690,8 @@ effect because sizing is calculated per column, not per cell.
 %%>*/
 
 class ClosureDataGrid extends HTMLElement {
+  // The keys that move the row (Home and End, with Ctrl)
+  static _navKeys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'];
   static _styleId = 'closure-data-grid-default-style';
   static _style = [
     'closure-data-grid { display: block; outline: none; }',
@@ -572,6 +750,8 @@ class ClosureDataGrid extends HTMLElement {
       // Reconnect: restore the global listeners/observers dropped on disconnect
       if (this._onDocClick) document.addEventListener('click', this._onDocClick);
       if (this._onDocKeydown) document.addEventListener('keydown', this._onDocKeydown);
+      if (this._onDocKeyup) document.addEventListener('keyup', this._onDocKeyup);
+      if (this._onWinBlur) window.addEventListener('blur', this._onWinBlur);
       if (this._onWinResize) window.addEventListener('resize', this._onWinResize);
       if (this._onScrollClosePanels) window.addEventListener('scroll', this._onScrollClosePanels, { capture: true, passive: true });
       // Observers only once the grid is built — _wrap is set in _build
@@ -607,6 +787,10 @@ class ClosureDataGrid extends HTMLElement {
   disconnectedCallback() {
     if (this._onDocClick) document.removeEventListener('click', this._onDocClick);
     if (this._onDocKeydown) document.removeEventListener('keydown', this._onDocKeydown);
+    if (this._onDocKeyup) document.removeEventListener('keyup', this._onDocKeyup);
+    if (this._onWinBlur) window.removeEventListener('blur', this._onWinBlur);
+    // Out of the page the release of a key is not heard: no key counts as down
+    this._navKey = '';
     if (this._onWinResize) window.removeEventListener('resize', this._onWinResize);
     if (this._onScrollClosePanels) window.removeEventListener('scroll', this._onScrollClosePanels, { capture: true });
     if (this._masterEl && this._onMasterEvent) {
@@ -627,7 +811,12 @@ class ClosureDataGrid extends HTMLElement {
     this._readDefinitions();
     this._currentPage = 1;
     this._selectedIdx = 0;
+    this._selectedAbs = 0;
     this._kbNav = false;
+    // The keyboard: the navigation key that is down ('' when none), and the
+    // row it moved to without saying row-select yet (see _selectRow)
+    this._navKey = '';
+    this._owedSelect = null;
     this._filters = {};
     this._ROW_H = 34;
 
@@ -907,6 +1096,7 @@ class ClosureDataGrid extends HTMLElement {
         this._keepPlace = null;
         this._currentPage = keep ? Math.min(keep.page, this.totalPages) : 1;
         this._selectedIdx = 0;
+        this._selectedAbs = (this._currentPage - 1) * this.pageSize;
         if (keep) this._pendingFocusIdx = keep.idx;
         this._renderPage();
         this._syncColWidths();
@@ -920,7 +1110,8 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _fetchDynamic() {
+  // `byKey`: the keyboard asked for the page (see _keyPage)
+  _fetchDynamic(byKey) {
     const qd = this._queryDef;
     const params = this._resolveParams();
     const url = qd.url;
@@ -937,10 +1128,16 @@ class ClosureDataGrid extends HTMLElement {
     }
 
     const seq = this._fetchSeq = (this._fetchSeq || 0) + 1;
+    // A page is on its way: a key kept down asks for no other one meanwhile
+    // (key-hold="page"). _keyFetch is the request a key made: the row its
+    // page lands on is told as the keyboard tells rows (see _selectRow)
+    this._fetching = true;
+    this._keyFetch = byKey ? seq : 0;
     fetch(fetchUrl, fetchOpts)
       .then(r => this._readQueryResponse(r))
       .then(resp => {
         if (seq !== this._fetchSeq) return; // a newer request superseded this one
+        this._fetching = false;
         // removed from the page while the request was in flight: the answer is
         // not painted nor announced; the grid asks again if it comes back
         if (!this.isConnected) { this._fetchLost = true; return; }
@@ -959,12 +1156,13 @@ class ClosureDataGrid extends HTMLElement {
         if (res.select_index !== undefined && res.select_index >= 0) {
           this._pendingFocusIdx = res.select_index;
         }
-        this._renderPage(false, true);
+        this._renderPage(false, true, this._keyFetch === seq ? 'page' : '');
         this._syncColWidths();
       })
       .catch(err => {
         console.error('dynamic fetch error:', err);
         if (seq === this._fetchSeq) {
+          this._fetching = false;
           if (!this.isConnected) { this._fetchLost = true; return; }
           this._pendingFocusIdx = null; // don't let it leak into a later render
           this._showError(err.message);
@@ -1406,6 +1604,7 @@ class ClosureDataGrid extends HTMLElement {
     this._masterRow = row || null;
     this._currentPage = 1;
     this._selectedIdx = 0;
+    this._selectedAbs = 0;
 
     if (!this._masterRow) {
       if (this._detailKey) this._clearDetailFilterRows();
@@ -1472,6 +1671,7 @@ class ClosureDataGrid extends HTMLElement {
   _applyFilterMode() {
     this._currentPage = 1;
     this._selectedIdx = 0;
+    this._selectedAbs = 0;
     // Dynamic grids default to re-fetching with the live filter values —
     // their _allRows is empty, so local filtering would blank the grid
     const filterMode = this.getAttribute('filter') || (this._isDynamic ? 'fetch' : 'local');
@@ -1546,6 +1746,10 @@ class ClosureDataGrid extends HTMLElement {
     }
     const newTp = this.totalPages;
     if (this._currentPage > newTp) this._currentPage = newTp;
+    // A dynamic grid counts the place of a row from the page size, so the row
+    // it keeps gets another number with the new size. It is the same row:
+    // row-focus is not to announce it as another one.
+    if (this._isDynamic && keep >= 0) this._selectedAbs = (this._currentPage - 1) * ps + keep;
     this._renderPage();
     this._syncColWidths();
     this._updatePagination();
@@ -1671,7 +1875,8 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _goPage(dir) {
+  // `byKey`: the keyboard asked for the page (see _keyPage)
+  _goPage(dir, byKey) {
     const tp = this.totalPages;
     const newPage = dir === 'first' ? 1 : dir === 'last' ? tp : this._currentPage + dir;
     if (newPage < 1 || newPage > tp) return;
@@ -1680,15 +1885,29 @@ class ClosureDataGrid extends HTMLElement {
     if (this._isDynamic) {
       // Applied after the fetch renders (server select-index wins if set)
       this._pendingFocusIdx = focusLast ? this.pageSize - 1 : 0;
-      this._fetchDynamic();
+      this._fetchDynamic(byKey);
     } else {
-      this._renderPage(focusLast);
+      this._renderPage(focusLast, false, byKey ? 'local' : '');
       this._syncColWidths();
     }
   }
 
   // ---
-  _renderPage(focusLast, isDynamicData) {
+  // The keyboard asks for another page. A new press always gets it. A key
+  // kept down (a repetition) goes on by itself where the rows are all here.
+  // In a dynamic grid it asks the server for nothing (key-hold="stop", the
+  // default) or for one page at a time (key-hold="page"): none while one is
+  // on its way, and the key goes on from the page that comes.
+  _keyPage(dir, repeat) {
+    if (repeat && this._isDynamic &&
+        ((this.getAttribute('key-hold') || '').toLowerCase() !== 'page' || this._fetching)) return;
+    this._goPage(dir, true);
+  }
+
+  // ---
+  // `byKey`: the keyboard brought the page — 'local' with rows that were
+  // here, 'page' with a page that came from the server (see _selectRow)
+  _renderPage(focusLast, isDynamicData, byKey) {
     let pageRows;
     if (this._isDynamic) {
       // _rows always holds exactly the server's current page — slicing
@@ -1714,6 +1933,7 @@ class ClosureDataGrid extends HTMLElement {
 
     if (pageRows.length === 0) {
       this._selectedIdx = -1;
+      this._selectedAbs = -1;
       this._pendingFocusIdx = null;
       if (this._noResults) {
         const cell = document.createElement(this._isCard ? 'div' : 'td');
@@ -1729,10 +1949,9 @@ class ClosureDataGrid extends HTMLElement {
       return;
     }
 
+    // No click listener on the row: the body selects it (see _setupEvents)
     pageRows.forEach((row, i) => {
-      const tr = this._createRow(row, i);
-      tr.addEventListener('click', () => this._selectRow(i));
-      this._tbody.appendChild(tr);
+      this._tbody.appendChild(this._createRow(row, i));
     });
 
     // Focus row — a pending index (server select-index, or paging
@@ -1742,7 +1961,7 @@ class ClosureDataGrid extends HTMLElement {
       focusIdx = Math.max(0, Math.min(this._pendingFocusIdx, pageRows.length - 1));
       this._pendingFocusIdx = null;
     }
-    this._selectRow(focusIdx);
+    this._selectRow(focusIdx, byKey);
 
     this._updatePagination();
   }
@@ -1856,7 +2075,8 @@ class ClosureDataGrid extends HTMLElement {
           panel.addEventListener('beforetoggle', (e) => {
             if (e.newState === 'open') positionPanel();
           });
-          btn.addEventListener('click', () => { this._selectRow(i); });
+          // No listener of its own: the click goes on up to the body, which
+          // selects the row (see _setupEvents) before the browser opens the menu
         } else {
           btn.addEventListener('click', (e) => {
             e.stopPropagation(); this._selectRow(i);
@@ -2003,21 +2223,46 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _selectRow(idx) {
+  // The row at `idx` of the page becomes the current one. `byKey` says the
+  // keyboard put it there: 'local' with rows that were here, 'page' with a
+  // page that came from the server for a key. Any other way — a click, a
+  // first paint, a refresh — says row-select at once.
+  _selectRow(idx, byKey) {
     const rows = this._rowEls();
     // The "no results" placeholder is a row too. Never select it: it has no
     // backing row, so row-select would fire with row: undefined and break
     // consumers (e.g. <closure-row-viewer> reading row.id). Guarding here (not
     // just the click handler) also covers the keyboard / programmatic paths.
     if (rows[idx] && rows[idx].querySelector('.dg-no-results')) return;
-    const changed = this._selectedIdx !== idx;
     rows.forEach(r => r.classList.remove('focused'));
     if (rows[idx]) {
       rows[idx].classList.add('focused');
-      this._selectedIdx = idx;
       const ps = this.pageSize;
       const absIdx = (this._currentPage - 1) * ps + idx;
+      // The row with the focus is another one when its place in the whole
+      // list changes, not its place in the page: the first row of the next
+      // page is another row, and row-focus says so. _selectedAbs is the place
+      // in the whole list that goes with _selectedIdx, and is set wherever
+      // _selectedIdx is.
+      const changed = this._selectedAbs !== absIdx;
+      this._selectedIdx = idx;
+      this._selectedAbs = absIdx;
       const rowData = this._isDynamic ? this._rows[idx] : this._rows[absIdx];
+      if (byKey && this._selectWaits()) {
+        // The keyboard, with the key still down: row-focus tells each row it
+        // passes, and row-select is owed until the key is released
+        // (_sayOwedSelect). Nothing is owed for a row that did not change —
+        // unless its page came from the server, which brings other rows.
+        if (changed || byKey === 'page') this._owedSelect = { row: rowData, index: absIdx };
+        if (changed) {
+          this.dispatchEvent(new CustomEvent('row-focus', {
+            detail: { row: rowData, index: absIdx },
+            bubbles: true,
+          }));
+        }
+        return;
+      }
+      this._owedSelect = null;
       this.dispatchEvent(new CustomEvent('row-select', {
         detail: { row: rowData, index: absIdx },
         bubbles: true,
@@ -2032,10 +2277,40 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
+  // The keyboard says row-select when the key is released, so a key kept down
+  // goes through the rows saying row-focus only. It waits while a navigation
+  // key is down; with select-on="keydown" it never waits: row-select at
+  // each row, as a click.
+  _selectWaits() {
+    return !!this._navKey && (this.getAttribute('select-on') || '').toLowerCase() !== 'keydown';
+  }
+
+  // ---
+  // Says the row-select the keyboard owes, if it owes one: the key was
+  // released, or the grid lost the focus with the key down. What is owed is
+  // the row the keyboard moved to, kept as it was told in row-focus: the
+  // focus can leave while a page is being painted, when the selected row
+  // cannot be read.
+  _sayOwedSelect() {
+    const detail = this._owedSelect;
+    if (!detail) return;
+    this._owedSelect = null;
+    this.dispatchEvent(new CustomEvent('row-select', { detail, bubbles: true }));
+  }
+
+  // ---
+  // The focus left the grid, or the window lost it: the release of the key
+  // may never be heard here, so no key counts as down and what is owed is said
+  _keysLost() {
+    this._navKey = '';
+    this._sayOwedSelect();
+  }
+
+  // ---
   _moveFocus(idx) {
     const rows = this._rowEls();
     if (idx < 0 || idx >= rows.length) return false;
-    this._selectRow(idx);
+    this._selectRow(idx, 'local');
 
     // Scroll into view within body wrap
     const rowTop = rows[idx].offsetTop;
@@ -2187,6 +2462,7 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   _dispatchEmptySelection() {
+    this._owedSelect = null;
     this.dispatchEvent(new CustomEvent('row-select', {
       detail: { row: null, index: -1 },
       bubbles: true,
@@ -2330,7 +2606,12 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   _setupEvents() {
-    // Click on body
+    // Click on body: the one place where a click selects a row, so that a
+    // click says row-select once wherever it lands in the row — a cell, a
+    // card, something inside them. It serves every row, also one painted
+    // again. The buttons the grid makes itself (a cell button, an item of an
+    // action menu) select their row on their own and stop the click, because
+    // they act on the selected row at once and the click gets here later.
     this._tbody.addEventListener('click', e => {
       const row = this._rowElOf(e.target);
       if (!row) return;
@@ -2391,6 +2672,15 @@ class ClosureDataGrid extends HTMLElement {
     // Keyboard
     this._onDocKeydown = e => {
       if (!this.contains(document.activeElement) && document.activeElement !== this) return;
+      // With the focus in a field the keyboard belongs to the field: neither
+      // the navigation nor the <grid-key> bindings act. The focused element of
+      // a component is looked for inside its shadow root (the <select> of a
+      // <closure-select>, a checkbox of a <closure-checkbox-tree>).
+      let focused = document.activeElement;
+      while (focused && focused.shadowRoot && focused.shadowRoot.activeElement) focused = focused.shadowRoot.activeElement;
+      if (focused && focused.closest &&
+          (focused.isContentEditable ||
+           focused.closest('input, textarea, select, closure-select, credential-pwd'))) return;
       const rows = this._rowEls();
       if (!rows.length) return;
       const lastIdx = rows.length - 1;
@@ -2403,6 +2693,8 @@ class ClosureDataGrid extends HTMLElement {
             if (gk.action === 'deselect') {
               rows.forEach(r => r.classList.remove('focused'));
               this._selectedIdx = -1;
+              this._selectedAbs = -1;
+              this._owedSelect = null;
               this.dispatchEvent(new CustomEvent('row-select', { detail: { row: null, index: -1 }, bubbles: true }));
               this.dispatchEvent(new CustomEvent('row-focus', { detail: { row: null, index: -1 }, bubbles: true }));
               return;
@@ -2414,34 +2706,56 @@ class ClosureDataGrid extends HTMLElement {
       }
 
       this._bodyTable.classList.add('kb-nav');
+      // A navigation key is down from here until it is released: meanwhile
+      // the row it moves says row-focus, and row-select waits (_selectRow).
+      // `e.repeat` tells a key kept down from a new press (_keyPage).
+      if (ClosureDataGrid._navKeys.indexOf(e.key) >= 0 &&
+          (e.ctrlKey || (e.key !== 'Home' && e.key !== 'End'))) this._navKey = e.key;
       switch (e.key) {
         case 'ArrowDown':
           e.preventDefault();
-          if (!this._moveFocus(this._selectedIdx + 1) && this._pagination) this._goPage(+1);
+          if (!this._moveFocus(this._selectedIdx + 1) && this._pagination) this._keyPage(+1, e.repeat);
           break;
         case 'ArrowUp':
           e.preventDefault();
-          if (!this._moveFocus(this._selectedIdx - 1) && this._pagination) this._goPage(-1);
+          if (!this._moveFocus(this._selectedIdx - 1) && this._pagination) this._keyPage(-1, e.repeat);
           break;
         case 'PageDown':
           e.preventDefault();
-          if (this._selectedIdx === lastIdx && this._pagination) this._goPage(+1);
+          if (this._selectedIdx === lastIdx && this._pagination) this._keyPage(+1, e.repeat);
           else this._moveFocus(lastIdx);
           break;
         case 'PageUp':
           e.preventDefault();
-          if (this._selectedIdx === 0 && this._pagination) this._goPage(-1);
+          if (this._selectedIdx === 0 && this._pagination) this._keyPage(-1, e.repeat);
           else this._moveFocus(0);
           break;
         case 'Home':
-          if (e.ctrlKey) { e.preventDefault(); this._goPage('first'); }
+          if (e.ctrlKey) { e.preventDefault(); this._keyPage('first', e.repeat); }
           break;
         case 'End':
-          if (e.ctrlKey) { e.preventDefault(); this._goPage('last'); }
+          if (e.ctrlKey) { e.preventDefault(); this._keyPage('last', e.repeat); }
           break;
       }
     };
     document.addEventListener('keydown', this._onDocKeydown);
+
+    // A navigation key is released: the keyboard says now the row-select it
+    // owes for the rows it went through. Heard on the document, wherever the
+    // focus is by then.
+    this._onDocKeyup = e => {
+      if (ClosureDataGrid._navKeys.indexOf(e.key) < 0) return;
+      if (e.key === this._navKey) this._navKey = '';
+      this._sayOwedSelect();
+    };
+    document.addEventListener('keyup', this._onDocKeyup);
+
+    // The focus leaves the grid, or the window loses it, with the key down
+    this.addEventListener('focusout', e => {
+      if (!e.relatedTarget || !this.contains(e.relatedTarget)) this._keysLost();
+    });
+    this._onWinBlur = () => this._keysLost();
+    window.addEventListener('blur', this._onWinBlur);
 
     // Filter change
     this.addEventListener('filter-change', e => {
@@ -2624,7 +2938,6 @@ class ClosureDataGrid extends HTMLElement {
     const oldTr = this._rowEls()[i];
     if (!row || !oldTr || oldTr.querySelector('.dg-no-results')) return;
     const tr = this._createRow(row, i);
-    tr.addEventListener('click', () => this._selectRow(i));
     if (oldTr.classList.contains('focused')) tr.classList.add('focused');
     if (this._isCard) {
       // A card painted again keeps open (or closed) what the user left so
@@ -2786,6 +3099,7 @@ class ClosureDataGrid extends HTMLElement {
   refresh(opts) {
     this._currentPage = 1;
     this._selectedIdx = 0;
+    this._selectedAbs = 0;
     // an id of 0 is an id
     if (opts && opts.goto != null && opts.goto !== '') this._gotoId = opts.goto;
     if (this._isDynamic) {

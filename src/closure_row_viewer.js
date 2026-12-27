@@ -1,9 +1,10 @@
 /*<%% note:
 # `<closure-row-viewer>`
 
-Projects the currently selected (or focused) row of a
-`<closure-data-grid>` onto its descendants through `bind` attributes.
-Subscribes to the grid's `row-select` and `row-focus` events, and to
+Projects the current row of a `<closure-data-grid>` onto its descendants
+through `bind` attributes. Subscribes to the grid's `row-select` and
+`row-focus` events — so it shows each row a key kept down goes through,
+before the `row-select` that comes when the key is released — and to
 `row-update` (the data of the row on show changed in place); while no
 row is selected it hides every bound child.
 

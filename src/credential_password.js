@@ -77,6 +77,12 @@ Consumed (with fallbacks):
 > value** (no character-by-character editing). Type-after-paste also wipes
 > the pasted content.
 
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: no value, `pasted` false, and the bullet placeholder
+> again when it carries `has-value`. A reset that a listener cancels
+> (`preventDefault()`) leaves it as it is.
+
 > **Note:** Enter mirrors a native `<input type="password">`. Priority:
 > the `enter-btn-id` target if set (for dialogs / `<closure-btn>`s that sit
 > outside the form — it clicks the element, routing a `<closure-btn>`
@@ -123,6 +129,17 @@ class CredentialPwd extends HTMLElement {
   ].join('\n');
 
   connectedCallback() {
+    // A reset of the form empties the inner <input> only: the dots and the
+    // value kept here must follow it. Heard on document, where the event
+    // ends up, so the form may change while the element lives and a reset
+    // that a listener of the page cancelled is seen as cancelled.
+    if (!this._onFormReset) {
+      this._onFormReset = (e) => {
+        if (e.defaultPrevented || !this._input || e.target !== this._input.form) return;
+        this._reset();
+      };
+    }
+    document.addEventListener('reset', this._onFormReset);
     if (this._initialized) return;
     this._initialized = true;
     if (!document.getElementById(CredentialPwd._styleId)) {
@@ -186,6 +203,21 @@ class CredentialPwd extends HTMLElement {
     this.addEventListener('paste', (e) => this._onPaste(e));
   }
 
+  disconnectedCallback() {
+    document.removeEventListener('reset', this._onFormReset);
+  }
+
+  // Back to the state the element is loaded with: no value, and the
+  // placeholder of an existing password when it carries `has-value`.
+  _reset() {
+    this._value = '';
+    this._input.value = '';
+    this.pasted = false;
+    this.classList.remove('field-invalid');
+    this._hasValue = this.hasAttribute('has-value');
+    this._display.textContent = this._hasValue ? '\u25CF\u25CF\u25CF\u25CF\u25CF\u25CF' : '';
+  }
+
   static get observedAttributes() { return ['name', 'required', 'readonly']; }
 
   attributeChangedCallback(attr, _, val) {
@@ -247,12 +279,14 @@ class CredentialPwd extends HTMLElement {
         // Behave like a native <input type=password>: Enter performs the
         // form's implicit submission — click the default submit button if
         // there is one, else submit the form directly. No closure coupling.
-        const defBtn = form.querySelector(
+        // The methods of the prototypes: a control of the form called
+        // `querySelector`, `requestSubmit` or `submit` shadows its own.
+        const defBtn = Element.prototype.querySelector.call(form,
           'button[type="submit"], input[type="submit"], button:not([type])'
         );
         if (defBtn) { defBtn.click(); return; }
-        if (form.requestSubmit) form.requestSubmit();
-        else form.submit();
+        if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
+        else HTMLFormElement.prototype.submit.call(form);
       } else {
         this._focusNext();
       }

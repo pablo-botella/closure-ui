@@ -128,6 +128,14 @@ class StatusKv extends HTMLElement {
     }
     this._valEl = valEl;
     this.appendChild(valEl);
+    // in a page still loading the content arrives after this, added next
+    // to the spans: it is the value, so it goes inside
+    var self = this;
+    closureWhileParsing(this, function() {
+      Array.from(self.childNodes).forEach(function(n) {
+        if (n !== keyEl && n !== valEl) valueEl.appendChild(n);
+      });
+    });
 
     applyWidthRange(this);
   }
