@@ -2349,10 +2349,11 @@ class TargetClosure extends HTMLElement {
       result.push(f);
     });
 
-    // External forms by name
+    // Forms that name this closure, wherever they are written: outside it,
+    // or inside a closure within it, which leaves them to this one
     if (name) {
       document.querySelectorAll('form[closure="' + name + '"]').forEach(function(f) {
-        if (!self.contains(f)) result.push(f);
+        if (result.indexOf(f) < 0) result.push(f);
       });
     }
 
@@ -6160,6 +6161,7 @@ class ClosureDataGrid extends HTMLElement {
     'closure-data-grid .dg-page-info { padding: 4px 10px; background: var(--primary, #4f46e5); color: #fff; border-radius: 4px; font-weight: 600; }',
     'closure-data-grid .dg-cell-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 24px; min-height: 22px; padding: 2px 7px; border: 1px solid var(--dg-border, var(--border, #e5e7eb)); border-radius: 4px; background: var(--dg-bg, #fff); color: var(--dg-color, var(--text, #111827)); font: inherit; font-size: 12px; line-height: 1.2; cursor: pointer; }',
     'closure-data-grid .dg-cell-btn:hover { background: var(--dg-bg-selected, #dde4fb); border-color: var(--primary, #4f46e5); }',
+    'closure-data-grid .dg-cell-btn:disabled { opacity: 0.4; cursor: not-allowed; }',
     'closure-data-grid .dg-cell-btn.plain { min-width: 0; min-height: 0; padding: 0; border: none; border-radius: 0; background: transparent; font-size: inherit; }',
     'closure-data-grid .dg-cell-btn.plain:hover { background: transparent; border-color: transparent; color: var(--primary, #4f46e5); }',
     'closure-data-grid .dg-tags-cell { white-space: normal; vertical-align: top; }',
@@ -7366,11 +7368,21 @@ class ClosureDataGrid extends HTMLElement {
       btn.style.minWidth = width;
       btn.style.maxWidth = width;
     }
+    if (this._defDisabled(item)) btn.disabled = true;
     btn.addEventListener('click', e => {
       e.stopPropagation();
       this._executeAction(this._actionDefFromElement(item));
     });
     return btn;
+  }
+
+  // ---
+  // A button of the definition (<closure-btn>, <closure-btn-item>) that says
+  // `disabled`: the button the grid makes from it is disabled too. Read as
+  // <closure-btn> reads it.
+  _defDisabled(el) {
+    const v = el.getAttribute('disabled');
+    return v === '' || v === 'disabled' || v === 'true';
   }
 
   // ---
@@ -7618,6 +7630,11 @@ class ClosureDataGrid extends HTMLElement {
           mi.textContent = item.getAttribute('icon') || '•';
           mi.title = item.getAttribute('data-action') || '';
           mi.style.cssText = 'display:flex;align-items:center;justify-content:center;padding:8px 12px;cursor:pointer;font-size:16px;border:none;border-bottom:1px solid var(--dg-border, var(--border, #e5e7eb));background:none;width:100%;';
+          if (this._defDisabled(item)) {
+            mi.disabled = true;
+            mi.style.opacity = '0.4';
+            mi.style.cursor = 'not-allowed';
+          }
           mi.addEventListener('click', (e) => {
             e.stopPropagation(); closePanel();
             this._selectRow(i);
@@ -7666,6 +7683,7 @@ class ClosureDataGrid extends HTMLElement {
             btn.style.minWidth = width;
             btn.style.maxWidth = width;
           }
+          if (this._defDisabled(item)) btn.disabled = true;
           btn.addEventListener('click', (e) => {
             e.stopPropagation(); this._selectRow(i);
             this._executeAction(this._actionDefFromElement(item));
@@ -7896,7 +7914,11 @@ class ClosureDataGrid extends HTMLElement {
       this._headTable.style.tableLayout = 'auto';
       this._bodyTable.style.tableLayout = 'auto';
       bodyCg.innerHTML = '';
-      const cells = Array.from(this._bodyTable.querySelectorAll('tbody tr:first-child td'));
+      // The row of the notice (no rows, or they could not be had) is not a
+      // row of data: it is not measured, or its text would widen the first
+      // column. With no row of data there is nothing to fit the columns to.
+      const cells = this._isPlaceholder(this._tbody.firstElementChild) ? []
+        : Array.from(this._bodyTable.querySelectorAll('tbody tr:first-child td'));
       const ths = Array.from(this._headTable.querySelectorAll('th'));
       if (!cells.length || !ths.length) return;
       let headCg = this._headTable.querySelector('colgroup');
@@ -9695,11 +9717,20 @@ class CheckboxGroup extends HTMLElement {
     }
   }
 
+  // The group puts `readonly` on its trees, and takes away only the one it
+  // put: a tree that had it by itself keeps it.
   _applyReadonly() {
     var ro = this.hasAttribute('readonly');
     this._getTrees().forEach(function(tree) {
-      if (ro) tree.setAttribute('readonly', '');
-      else tree.removeAttribute('readonly');
+      if (ro) {
+        if (!tree.hasAttribute('readonly')) {
+          tree.setAttribute('readonly', '');
+          tree._readonlyByGroup = true;
+        }
+      } else if (tree._readonlyByGroup) {
+        tree._readonlyByGroup = false;
+        tree.removeAttribute('readonly');
+      }
     });
   }
 

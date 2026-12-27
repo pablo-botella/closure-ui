@@ -115,6 +115,9 @@ group emits, so with `omit` it carries no tree-name segment either.
 
 ## Behaviour
 
+> **Note:** taking `readonly` away from the group takes it away from the
+> trees the group put it on. A tree that has `readonly` by itself keeps it.
+
 > **Note:** the group is `formAssociated` itself (via ElementInternals)
 > — when the form serialises, the group submits one field; its child
 > trees do not submit individually.
@@ -176,11 +179,20 @@ class CheckboxGroup extends HTMLElement {
     }
   }
 
+  // The group puts `readonly` on its trees, and takes away only the one it
+  // put: a tree that had it by itself keeps it.
   _applyReadonly() {
     var ro = this.hasAttribute('readonly');
     this._getTrees().forEach(function(tree) {
-      if (ro) tree.setAttribute('readonly', '');
-      else tree.removeAttribute('readonly');
+      if (ro) {
+        if (!tree.hasAttribute('readonly')) {
+          tree.setAttribute('readonly', '');
+          tree._readonlyByGroup = true;
+        }
+      } else if (tree._readonlyByGroup) {
+        tree._readonlyByGroup = false;
+        tree.removeAttribute('readonly');
+      }
     });
   }
 

@@ -1365,7 +1365,9 @@ its tree.
 | `<form>` (no `closure` attr)  | nothing — submits natively |
 
 A form that names another closure is that closure's also when it is
-written inside this one: this closure does not gather it.
+written inside this one: this closure does not gather it. The closure it
+names gathers it wherever it is written: outside that closure, or inside a
+closure within it.
 
 ### Observable dirty-state attributes
 
@@ -3875,6 +3877,7 @@ fields. These optional attributes control per-row presentation:
 | `title-bind="field"` | tooltip from `row[field]` |
 | `width="x"` | fixed generated button width (`28` means `28px`; CSS lengths pass through) |
 | `plain` / `plain-buttons` | render without the compact button frame |
+| `disabled` | the button is painted disabled and does nothing. Read as on `<closure-btn>`: `disabled`, `disabled="disabled"` or `disabled="true"` |
 
 When a `type="btn"` column has no explicit `grid-col width`, any
 `width` declared on its child buttons contributes to the column's
@@ -3900,7 +3903,9 @@ handled natively. Where the Popover API is unavailable it falls back to a
 `position:fixed` panel positioned from the trigger's rect, so it **also
 escapes the clipping** (only the native light-dismiss niceties differ).
 Opening a row's menu selects that row, and choosing an item runs its action
-against the selected row.
+against the selected row. An item whose definition says `disabled` is painted
+disabled and cannot be chosen (`disabled`, `disabled="disabled"` or
+`disabled="true"`, as on the buttons of a cell).
 
 (For reference, `<grid-col type="…">` accepts `bool`, `btn`, `tags` and
 `actions`; omit `type` for a plain text cell.)
@@ -3939,7 +3944,8 @@ right-hand record counter, and `side="right"` renders after the counter
 and built-in refresh button. If `side` is omitted, `right` is used.
 
 Footer buttons are declared with `<closure-btn>` and execute against the
-currently selected row:
+currently selected row. A `<closure-btn disabled>` gives a disabled button,
+which does nothing (`disabled`, `disabled="disabled"` or `disabled="true"`):
 
 ```html
 <closure-data-grid id="daysGrid" page-size="10">
@@ -4680,6 +4686,9 @@ group emits, so with `omit` it carries no tree-name segment either.
 ```
 
 ## Behaviour
+
+> **Note:** taking `readonly` away from the group takes it away from the
+> trees the group put it on. A tree that has `readonly` by itself keeps it.
 
 > **Note:** the group is `formAssociated` itself (via ElementInternals)
 > — when the form serialises, the group submits one field; its child

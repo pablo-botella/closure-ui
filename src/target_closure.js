@@ -68,7 +68,9 @@ its tree.
 | `<form>` (no `closure` attr)  | nothing — submits natively |
 
 A form that names another closure is that closure's also when it is
-written inside this one: this closure does not gather it.
+written inside this one: this closure does not gather it. The closure it
+names gathers it wherever it is written: outside that closure, or inside a
+closure within it.
 
 ### Observable dirty-state attributes
 
@@ -565,10 +567,11 @@ class TargetClosure extends HTMLElement {
       result.push(f);
     });
 
-    // External forms by name
+    // Forms that name this closure, wherever they are written: outside it,
+    // or inside a closure within it, which leaves them to this one
     if (name) {
       document.querySelectorAll('form[closure="' + name + '"]').forEach(function(f) {
-        if (!self.contains(f)) result.push(f);
+        if (result.indexOf(f) < 0) result.push(f);
       });
     }
 
