@@ -168,6 +168,14 @@ theirs without being asked — the row that holds the list.
 ---
 %%>*/
 
+// True while the bundle itself is being evaluated. An element that was in
+// the page before the bundle (the bundle at the end of <body>, or with
+// `defer`) is upgraded during that time, when the components defined after
+// its own do not exist yet. The microtask runs as soon as the script of the
+// bundle ends. This file is the first of the bundle.
+var closureBundleLoading = true;
+queueMicrotask(function() { closureBundleLoading = false; });
+
 function closureFreeSubmit(el, url, defaultMethod, opts) {
   opts = opts || {};
   var method = defaultMethod || 'post';
@@ -396,6 +404,13 @@ function closureBindWrite(el, val) {
     el.setAttribute('value', val);
     return;
   }
+  if (tag === 'CLOSURE-CHECKBOX-TREE' || tag === 'CLOSURE-CHECKBOX-GROUP' || tag === 'CREDENTIAL-PWD') {
+    // Never as text: the tree would lose its items, the group its trees,
+    // and the password would be there to read. The value is left as a
+    // property of the element, which takes it when it builds itself
+    el.value = val;
+    return;
+  }
   var crlf = el.getAttribute('bind-crlf');
   if (crlf && val.indexOf('\n') >= 0) {
     // val is row data — escape it so only the author-provided
@@ -459,6 +474,15 @@ function closureBindRow(root, row, opts) {
       return;
     }
     if (bind.indexOf(',') >= 0) return; // several fields: only those buttons take them
+
+    // A tree of checkboxes, or a group of them, takes its value as the row
+    // holds it when that is a list or an object (a row that came as JSON):
+    // its text would not be the JSON they read
+    if (tag === 'CLOSURE-CHECKBOX-TREE' || tag === 'CLOSURE-CHECKBOX-GROUP') {
+      var at = closureRowField(row, bind, parents);
+      var held = at.row && Object.prototype.hasOwnProperty.call(at.row, at.name) ? at.row[at.name] : null;
+      if (held && typeof held === 'object') { el.value = held; return; }
+    }
 
     var val = closureRowText(row, bind, parents);
     var mapId = el.getAttribute('map-data-id');

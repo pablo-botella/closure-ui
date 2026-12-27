@@ -142,6 +142,17 @@ injected by buttons, with the live storage and event log.
 > registered when the signal fires — in a streamed response, place the
 > subscribing `<script>` earlier in the document than the `<signal-event>`.
 
+> **Note — a signal that is in the page before the bundle.** With the
+> bundle at the end of `<body>`, or loaded with `defer`, the signals the
+> page was written with fire while the bundle is being loaded, when the
+> components defined after `<signal-event>` — a `<closure-template>`, a
+> grid — are not there yet. For those signals the directive (`type`) runs
+> at once and the event is dispatched when the bundle has ended loading,
+> so it reaches a component of the page (`target-id`): an
+> `execute-template` at a template runs it. The node is removed after its
+> event, and the events keep the order of the signals. Nothing is put off
+> for a signal that arrives later, or with the bundle in `<head>`.
+
 > **Note:** by default the event is dispatched on `document` — the emitter
 > need not know who listens (the point of the pub/sub split), and a scoped
 > listener filters inside its handler. For a **targeted** dispatch prefer
@@ -186,8 +197,9 @@ customElements.define('signal-event', class extends HTMLElement {
     // A `no-cancel` timer survives disconnect (see disconnectedCallback). If the
     // node is reconnected while that timer is still pending, don't arm a second
     // one — the original still fires (and self-removes); a duplicate would
-    // dispatch the signal twice from a node that's about to vanish.
-    if (this._timer) return;
+    // dispatch the signal twice from a node that's about to vanish. The same
+    // holds while its event is owed (see _fire): the directive already ran.
+    if (this._timer || this._owed) return;
     // `delay="N"` (ms) turns this into a declarative timer bound to the node:
     // the event fires N ms after connect. Without it, fires immediately (in
     // document order, like any other directive — a same-response `redirect`
@@ -236,16 +248,32 @@ customElements.define('signal-event', class extends HTMLElement {
       }
     }
     const name = this.getAttribute('name');
-    if (name) {
-      const target = this._resolveTarget();
-      if (target) {
-        target.dispatchEvent(new CustomEvent(name, {
-          detail,
-          bubbles: this.hasAttribute('bubbles')
-        }));
-      }
+    if (name && closureBundleLoading) {
+      // The signal was in the page before the bundle: it fires while the
+      // bundle is still being evaluated, and whoever it is for — a
+      // <closure-template>, any component defined after this one — is not
+      // there yet. Its directive ran at once (what follows may count on it);
+      // the event goes when the bundle ends, and the node leaves after it.
+      this._owed = true;
+      queueMicrotask(() => {
+        this._owed = false;
+        this._dispatch(name, detail);
+        this.remove();
+      });
+      return;
     }
+    if (name) this._dispatch(name, detail);
     this.remove();
+  }
+
+  _dispatch(name, detail) {
+    const target = this._resolveTarget();
+    if (target) {
+      target.dispatchEvent(new CustomEvent(name, {
+        detail,
+        bubbles: this.hasAttribute('bubbles')
+      }));
+    }
   }
 
   // A macro that could not be expanded: a warning for a key that is missing, an

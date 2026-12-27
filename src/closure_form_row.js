@@ -98,6 +98,7 @@ The row both **declares defaults** for its density tokens and
 
 class ClosureFormRow extends HTMLElement {
   static _styleId = 'closure-form-row-default-style';
+  static _labelCount = 0; // for the ids of the labels that name a control
   static _style = [
     // Size presets via [density] on any ancestor
     '[density="sm"] { --cfr-font: 11px; --cfr-label-font: 9px; --cfr-padding: 2px 4px; --cfr-gap: 6px; --cfr-row-mb: 4px; --cfr-msg-font: 8px; --cfr-pwd-h: 18px; --cfr-pwd-lh: 12px; }',
@@ -190,6 +191,7 @@ class ClosureFormRow extends HTMLElement {
 
       field.appendChild(labelEl);
       field.appendChild(body);
+      self._nameControl(labelEl, body);
 
       var fieldLabels = field.getAttribute('labels') || labels;
       if (fieldLabels === 'side' || fieldLabels === 'left') field.setAttribute('labels-side', '');
@@ -222,6 +224,22 @@ class ClosureFormRow extends HTMLElement {
       });
       this._minObserver.observe(this);
     }
+  }
+
+  // The label is drawn in a <span>, which names nothing by itself: whoever
+  // does not see the page would hear the control with no name. The first
+  // control of the field — an <input> that is not hidden, a <select>, a
+  // <textarea> — is told that the label names it, unless it already has a
+  // name of its own (aria-label, aria-labelledby, a <label>).
+  _nameControl(labelEl, body) {
+    if (!labelEl.textContent) return;
+    var ctl = body.querySelector('input:not([type="hidden"]), select, textarea');
+    // the <input> inside a <credential-pwd> is not what the user reaches
+    if (!ctl || ctl.closest('credential-pwd')) return;
+    if (ctl.hasAttribute('aria-label') || ctl.hasAttribute('aria-labelledby')) return;
+    if (ctl.labels && ctl.labels.length) return;
+    if (!labelEl.id) labelEl.id = 'cfr-label-' + (++ClosureFormRow._labelCount);
+    ctl.setAttribute('aria-labelledby', labelEl.id);
   }
 
   _getFields() {

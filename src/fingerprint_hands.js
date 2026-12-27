@@ -45,16 +45,20 @@ Disabled fingers are encoded as `-1` so the server can distinguish
 | Property | Description |
 |---|---|
 | `.value` (get) | the form-value string above |
-| `.value` (set) | parses the form-value format and applies it as attributes |
+| `.value` (set) | parses the form-value format and applies it as attributes. An empty value (`''`, `null`) takes it back to the fingers it was loaded with |
 
 ## Events
 
 | Event | Bubbles | Detail |
 |---|---|---|
 | `finger-click` | yes | `{ finger, state }` (state after the click) |
+| `change`       | yes | (none) |
 
-Fired on click, on Space, and on Enter when the focus indicator is on a
-non-disabled finger.
+`finger-click` is fired on click, on Space, and on Enter when the focus
+indicator is on a non-disabled finger. `change` comes after it when that
+click or key changed the finger (with `toggle`), so a `<target-closure>`
+counts it as unsaved changes; it is not dispatched when `.value` or an
+attribute is set by program, nor by a reset of the form.
 
 ## Example
 
@@ -90,6 +94,12 @@ non-disabled finger.
 > **Note:** without `toggle` the click still fires `finger-click` but
 > doesn't change state — useful for read-only displays where the host
 > wants to react to clicks externally.
+
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: the fingers it had when it came to the page. Neither
+> `finger-click` nor `change` is dispatched. A reset that a listener
+> cancels (`preventDefault()`) leaves it as it is.
 
 ---
 %%>*/
@@ -135,9 +145,32 @@ class FingerprintHands extends HTMLElement {
     this._initialized = true;
     if (!this.hasAttribute('tabindex')) this.setAttribute('tabindex', '0');
     if (this.hasAttribute('value')) this.value = this.getAttribute('value');
+    // The fingers it is loaded with: what a reset of the form, or an empty
+    // value, takes it back to
+    var self = this;
+    this._loaded = {};
+    FingerprintHands._fingers.forEach(function(f) { self._loaded[f] = self.getAttribute(f); });
     this._render();
     this._updateFormValue();
     this._bindKeyboard();
+  }
+
+  // ---
+  // Back to the fingers it was loaded with. Nothing is said: neither
+  // finger-click nor change.
+  _restoreLoaded() {
+    if (!this._loaded) return; // not in the page yet: nothing was loaded
+    var self = this;
+    FingerprintHands._fingers.forEach(function(f) {
+      var v = self._loaded[f];
+      if (self.getAttribute(f) === v) return;
+      if (v === null) self.removeAttribute(f);
+      else self.setAttribute(f, v);
+    });
+  }
+
+  formResetCallback() {
+    this._restoreLoaded();
   }
 
   // ---
@@ -187,7 +220,9 @@ class FingerprintHands extends HTMLElement {
 
   // ---
   set value(str) {
-    if (!str) return;
+    // No value — a bind with no row, or with a row that lacks the field:
+    // the fingers of the row before must not stay
+    if (!str) { this._restoreLoaded(); return; }
     var pairs = str.split(',');
     for (var i = 0; i < pairs.length; i++) {
       var kv = pairs[i].split(':');
@@ -227,13 +262,14 @@ class FingerprintHands extends HTMLElement {
         if (self._focusIdx < 0 || self.hasAttribute('readonly')) return;
         var finger = nav[self._focusIdx];
         var state = self._getState(finger);
-        if (self.hasAttribute('toggle') && state !== 'disabled') {
-          self.setAttribute(finger, state === 'on' ? '0' : '1');
-        }
+        var toggled = self.hasAttribute('toggle') && state !== 'disabled';
+        if (toggled) self.setAttribute(finger, state === 'on' ? '0' : '1');
         self.dispatchEvent(new CustomEvent('finger-click', {
           detail: { finger: finger, state: self._getState(finger) },
           bubbles: true
         }));
+        // the user changed a finger: `change`, which marks a closure as dirty
+        if (toggled) self.dispatchEvent(new Event('change', { bubbles: true }));
       }
     };
     this.addEventListener('focus', this._onFocus);
@@ -316,13 +352,14 @@ class FingerprintHands extends HTMLElement {
           var finger = el.getAttribute('data-finger');
           var state = self._getState(finger);
           if (state === 'disabled') return;
-          if (self.hasAttribute('toggle')) {
-            self.setAttribute(finger, state === 'on' ? '0' : '1');
-          }
+          var toggled = self.hasAttribute('toggle');
+          if (toggled) self.setAttribute(finger, state === 'on' ? '0' : '1');
           self.dispatchEvent(new CustomEvent('finger-click', {
             detail: { finger: finger, state: self._getState(finger) },
             bubbles: true
           }));
+          // the user changed a finger: `change`, which marks a closure as dirty
+          if (toggled) self.dispatchEvent(new Event('change', { bubbles: true }));
         });
       });
     }

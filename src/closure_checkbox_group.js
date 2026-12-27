@@ -23,7 +23,7 @@ selection state between them.
 | `branch-name="omit"` | child trees leave their own name out of the paths (`/<item>/…`); default `include` (`/<treeName>/<item>/…`) |
 | `readonly`           | propagates `readonly` to every child tree |
 | `send-only-active`   | child trees emit only the nodes that are on (checked leaves, parents not fully off) instead of every node |
-| `src="id"`           | id of an element whose `textContent` is parsed as JSON to seed initial values |
+| `src="id"`           | id of an element whose `textContent` is parsed as JSON to seed initial values: a flat list or an object by sections, whatever `output` says |
 | `summary="id"`       | id of a paired `<closure-summary>` to refresh on changes |
 
 ## Children
@@ -78,13 +78,14 @@ group emits, so with `omit` it carries no tree-name segment either.
 | Property | Description |
 |---|---|
 | `.value` (get) | the JSON string above |
+| `.value` (set) | restore from that JSON string, or from the list / object itself, as `setValues` does. An empty value (`''`, `null`) takes the trees back to what they were loaded with |
 
 ## Methods
 
 | Method | Description |
 |---|---|
 | `getValues()`        | structured data (array or object depending on `output`) |
-| `setValues(data)`    | restore from a matching shape |
+| `setValues(data)`    | restore from a matching shape. Before the group has started the values are kept, and applied when it does |
 | `checkAll()`         | check every leaf in every tree |
 | `uncheckAll()`       | clear every leaf in every tree |
 | `getSummaryHTML()`   | concatenated summary of every tree (consumed by `<closure-summary>`) |
@@ -133,7 +134,22 @@ group emits, so with `omit` it carries no tree-name segment either.
 > [`<closure-checkbox-tree>`](#closure-checkbox-tree) for the exact rule.
 
 > **Note:** `src` is read once on connect. To re-seed later, call
-> `setValues(...)` with the new payload.
+> `setValues(...)` with the new payload. It may hold either form of the
+> data: from an object by sections each tree takes the part under its own
+> name, also in a group with `output="flat"`.
+
+> **Note — values given before the group starts.** The group and its trees
+> start when the page ends loading, or right after they are added to a
+> page already loaded. `setValues()` and `.value` used before that are
+> kept and applied then, after the values of `src`: what was given last
+> is what the trees show.
+
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: the values of `src`, or nothing checked, in every
+> tree. No `change` is dispatched, and the paired `<closure-summary>` is
+> refreshed. A reset that a listener cancels (`preventDefault()`) leaves
+> it as it is.
 
 ---
 %%>*/
@@ -180,8 +196,26 @@ class CheckboxGroup extends HTMLElement {
     }
     var self = this;
     this.addEventListener('change', function() { self._updateFormValue(); });
+
+    // A value given before the element was upgraded (a bind in the copy of a
+    // card) is an own property that hides the accessor: it is taken out and
+    // given to the setter, which keeps it until the group starts
+    if (Object.prototype.hasOwnProperty.call(this, 'value')) {
+      var own = this.value;
+      delete this.value;
+      this.value = own;
+    }
+
     var init = function() {
+      self._ready = true;
       self._loadFromSrc();
+      // Values given before the group started: they came after the markup
+      // was written, so they count over those of src
+      if (self._pendingValues !== undefined) {
+        var pending = self._pendingValues;
+        self._pendingValues = undefined;
+        self.setValues(pending);
+      }
       self._updateFormValue();
       // A readonly attribute parsed before the children existed had
       // nothing to propagate to — re-apply it now
@@ -255,9 +289,28 @@ class CheckboxGroup extends HTMLElement {
   }
 
   // Setter so a server `set-value` (el.value = JSON) restores the group instead
-  // of silently no-opping on a getter-only property.
+  // of silently no-opping on a getter-only property. It takes the JSON text
+  // the getter gives, or the list / object itself. No value — a bind with no
+  // row, or with a row that lacks the field — leaves the trees as they were
+  // loaded.
   set value(v) {
+    if (v === null || v === undefined || v === '') { this._resetLoaded(); return; }
     try { this.setValues(typeof v === 'string' ? JSON.parse(v) : v); } catch (e) {}
+  }
+
+  // Back to what the trees were loaded with: the values of `src`, or nothing
+  // checked. It is what a reset of the form does.
+  _resetLoaded() {
+    this._pendingValues = undefined;
+    if (!this._ready) return; // not started yet: the start loads src
+    this._getTrees().forEach(function(tree) {
+      if (typeof tree._resetLoaded === 'function') tree._resetLoaded();
+    });
+    this._updateFormValue();
+  }
+
+  formResetCallback() {
+    this._resetLoaded();
   }
 
   getValues() {
@@ -265,6 +318,9 @@ class CheckboxGroup extends HTMLElement {
   }
 
   setValues(data) {
+    // Before the group starts its trees may not be there to take them:
+    // kept, and applied when it starts
+    if (!this._ready) { this._pendingValues = data; return; }
     var trees = this._getTrees();
     var output = this.getAttribute('output') || 'flat';
 

@@ -153,6 +153,13 @@ Class variants apply built-in colours and sizes:
 > still occupies the grid cell. Use `disabled` if you want the button
 > visually present but inactive.
 
+> **Note — read when it is pressed.** What a button does is decided when
+> it is pressed: `free`, `url`, `target`, the method, `disabled`,
+> `readonly` and the `data-*` are read at that moment, so a change made
+> after the button was painted — a `set-attribute` of a response — counts.
+> The `class` is followed too: a variant added or removed later
+> (`add-class`, `remove-class`) shows at once, and an open menu stays open.
+
 ---
 %%>*/
 
@@ -301,16 +308,30 @@ class ClosureBtn extends HTMLElement {
     if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown, true);
   }
 
-  static get observedAttributes() { return ['icon', 'disabled', 'menu', 'nolabel', 'label', 'width', 'readonly']; }
+  static get observedAttributes() { return ['icon', 'disabled', 'menu', 'nolabel', 'label', 'width', 'readonly', 'class']; }
 
-  attributeChangedCallback() {
-    if (this.shadowRoot) this._render();
+  attributeChangedCallback(name) {
+    if (!this.shadowRoot) return;
+    // The class of the host is what colours the anchor (primary, red…): it
+    // is copied there again, without painting the whole button — an open
+    // menu stays open
+    if (name === 'class') { this._syncClass(); return; }
+    this._render();
+  }
+
+  _isDisabled() {
+    const v = this.getAttribute('disabled');
+    return v === '' || v === 'disabled' || v === 'true';
+  }
+
+  _syncClass() {
+    const a = this.shadowRoot.querySelector('a');
+    if (a) a.className = (this.getAttribute('class') || '') + (this._isDisabled() ? ' disabled' : '');
   }
 
   _render() {
     const hasMenu = this.hasAttribute('menu');
-    const disabledVal = this.getAttribute('disabled');
-    const disabled = disabledVal === '' || disabledVal === 'disabled' || disabledVal === 'true';
+    const disabled = this._isDisabled();
     const readonly = this.hasAttribute('readonly');
     this.tabIndex = (disabled || readonly) ? -1 : 0;
     this.onkeydown = (e) => {
@@ -410,7 +431,7 @@ class ClosureBtn extends HTMLElement {
       a.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (!disabled && !readonly) toggle(!panel.classList.contains('open'));
+        if (!this._isDisabled() && !this.hasAttribute('readonly')) toggle(!panel.classList.contains('open'));
       });
 
       backdrop.addEventListener('click', () => toggle(false));
@@ -473,31 +494,18 @@ class ClosureBtn extends HTMLElement {
 
       content.appendChild(slot);
 
-      if (this.hasAttribute('free')) {
-        // Free mode: behave like form-btn (direct submit or btn-action)
-        const url = this.getAttribute('url') || '';
-        if (url) {
-          var self = this;
-          a.addEventListener('click', (e) => {
-            e.preventDefault();
-            if (disabled || readonly) return;
-            // `target`: the window (or frame) the answer opens in
-            closureFreeSubmit(self, url, 'post', { target: self.getAttribute('target') || '' });
-          });
-        } else {
-          a.addEventListener('click', (e) => {
-            e.preventDefault();
-            if (disabled || readonly) return;
-            this._dispatch();
-          });
-        }
-      } else {
-        a.addEventListener('click', (e) => {
-          e.preventDefault();
-          if (disabled || readonly) return;
-          this._dispatch();
-        });
-      }
+      // What the button does is read when it is pressed, not when it was
+      // painted: `free`, `url`, `target`, `disabled` and `readonly` may have
+      // changed since (a set-attribute of a response)
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (this._isDisabled() || this.hasAttribute('readonly')) return;
+        // Free mode with a url: the form is sent there. `target`: the
+        // window (or frame) the answer opens in
+        const url = this.hasAttribute('free') ? (this.getAttribute('url') || '') : '';
+        if (url) closureFreeSubmit(this, url, 'post', { target: this.getAttribute('target') || '' });
+        else this._dispatch();
+      });
 
       this.shadowRoot.innerHTML = '';
       this.shadowRoot.appendChild(style);

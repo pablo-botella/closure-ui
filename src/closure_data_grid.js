@@ -509,9 +509,11 @@ before it is copied: a card can then hold any component — a
 itself in its card, with the values of its row. A component is bound before
 it builds itself, so it receives the value where it will read it: a
 `<closure-select>` gets the `<option>` of that value chosen, a
-`<fingerprint-hands>` its `value` attribute, and any other component the
-value as its content, which is what a display component such as
-`<status-kv>` reads. A card of plain markup, with no components, can also
+`<fingerprint-hands>` its `value` attribute, a `<closure-checkbox-tree>`,
+a `<closure-checkbox-group>` and a `<credential-pwd>` their value — kept
+until they build themselves, never written as content — and any other
+component the value as its content, which is what a display component
+such as `<status-kv>` reads. A card of plain markup, with no components, can also
 be written directly inside `<grid-card>`.
 
 Everything else is the grid as always — rows written in the page or asked

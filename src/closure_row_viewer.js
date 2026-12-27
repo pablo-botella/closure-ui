@@ -197,6 +197,14 @@ empty, or without tooltip, instead of showing the bare words of the format.
 > replacing their internal structure. Other elements get `textContent`
 > (or `innerHTML` when `bind-crlf` is set).
 
+> **Note:** a `<closure-checkbox-tree>`, a `<closure-checkbox-group>` and
+> a `<credential-pwd>` are never written as content, built or not: they
+> take the value as their `.value`. For a tree or a group the field holds
+> what their `.value` gives — that JSON as text, or the list / object
+> itself when the row came as JSON. A row that lacks the field, or no
+> row, leaves a tree, a group and a `<fingerprint-hands>` as they were
+> loaded.
+
 > **Note:** when a `<data-map>` resolution returns a `color` field, that
 > colour is applied to the bound element's `style.color`. Cleared on the
 > next bind without a colour.

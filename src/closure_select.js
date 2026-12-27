@@ -33,8 +33,8 @@ enclosing `<form>` as a field (form-associated) without acting on its own.
 ## Children
 
 `<option value="x" [selected] [disabled] [data-*]>Label</option>` elements, as in a
-native `<select>`; `<optgroup>` is accepted too. Changing the light-DOM options
-after connect requires `refresh()`.
+native `<select>`; `<optgroup>` is accepted too, with its `label` and its
+`disabled`. Changing the light-DOM options after connect requires `refresh()`.
 
 ## Properties / methods
 
@@ -97,6 +97,13 @@ Consumed (with fallbacks):
 > `<target-closure>` to accept it as a source: the closure reads
 > `getBtnData()` from the element that dispatched `btn-action` (or from
 > `detail.source`), whatever its tag.
+
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: the option the markup marks `selected`, or the first
+> one. The options are read again from the markup, as `refresh()` does. No
+> `change` is dispatched, so the select does not act. A reset that a
+> listener cancels (`preventDefault()`) leaves it as it is.
 
 > **Note:** the inner `<select>` lives in the shadow DOM, so page CSS cannot
 > reach it: use the `--select-*` variables (or the shared tokens) to restyle
@@ -171,6 +178,7 @@ class ClosureSelect extends HTMLElement {
         } else if (tag === 'OPTGROUP') {
           const g = document.createElement('optgroup');
           g.label = child.getAttribute('label') || '';
+          if (child.hasAttribute('disabled')) g.disabled = true;
           copy(child, g);
           dst.appendChild(g);
         }
@@ -185,6 +193,13 @@ class ClosureSelect extends HTMLElement {
     this._select.disabled = this.hasAttribute('disabled');
     const label = this.getAttribute('label');
     if (label) this._select.title = label; else this._select.removeAttribute('title');
+  }
+
+  // A reset of the form: back to the option the markup marks `selected`,
+  // or to the first one. The options are read again from the markup, which
+  // is where that is written.
+  formResetCallback() {
+    this.refresh();
   }
 
   // Form participation only with a name (a nameless select is not a field).

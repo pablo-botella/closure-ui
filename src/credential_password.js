@@ -32,6 +32,15 @@ optional extras for dialogs, not requirements.
 
 ## Events
 
+| Event | Bubbles | Fired when |
+|---|---|---|
+| `input`  | yes | the user changed the value: a key, a paste, a deletion |
+| `change` | yes | the focus leaves the field, or Enter is pressed, and the value is another one than at the last `change` |
+
+They are the events of a native field, so a `<target-closure>` counts the
+edit as unsaved changes. Neither is dispatched when the value is set by
+program (`.value`) or by a reset of the form.
+
 The native `invalid` event is intercepted: instead of letting the browser
 show its tooltip, the host gets the `.field-invalid` class so callers
 can style it.
@@ -149,6 +158,8 @@ class CredentialPwd extends HTMLElement {
       document.head.appendChild(s);
     }
     this._value = '';
+    // the value the last `change` told of (or the one it was given by program)
+    this._committed = '';
     this.pasted = false;
     this.tabIndex = 0;
     // attributeChangedCallback fires before init for parsed attributes —
@@ -201,6 +212,21 @@ class CredentialPwd extends HTMLElement {
     });
     this.addEventListener('keydown', (e) => this._onKeyDown(e));
     this.addEventListener('paste', (e) => this._onPaste(e));
+    // `change` when the focus leaves, if the user changed the value
+    this.addEventListener('blur', () => this._commit());
+
+    // A value given before the element was built. In the copy of a card the
+    // element is not upgraded yet and the value is an own property, which
+    // hides the accessor; given by program before it is in the page, the
+    // setter kept it. An empty one changes nothing: the element stays as
+    // loaded, with the placeholder of `has-value`.
+    let early = this._early;
+    this._early = '';
+    if (Object.prototype.hasOwnProperty.call(this, 'value')) {
+      early = this.value;
+      delete this.value;
+    }
+    if (early) this.value = early;
   }
 
   disconnectedCallback() {
@@ -211,6 +237,7 @@ class CredentialPwd extends HTMLElement {
   // placeholder of an existing password when it carries `has-value`.
   _reset() {
     this._value = '';
+    this._committed = '';
     this._input.value = '';
     this.pasted = false;
     this.classList.remove('field-invalid');
@@ -244,6 +271,7 @@ class CredentialPwd extends HTMLElement {
   _onPaste(e) {
     const text = e.clipboardData.getData('text');
     if (!text) return;
+    const before = this._value;
     if (this._hasValue) this._hasValue = false; // first edit clears the placeholder state
     this._value = text;
     this._input.value = this._value;
@@ -251,10 +279,27 @@ class CredentialPwd extends HTMLElement {
     this.classList.remove('field-invalid');
     this._render();
     e.preventDefault();
+    this._edited(before);
+  }
+
+  // The user changed the value (a key, a paste, a deletion): `input`, as a
+  // native field says it. It is what marks a closure as dirty. A value set
+  // by program, or a reset of the form, says nothing.
+  _edited(before) {
+    if (this._value !== before) this.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  // `change`, once, for what the user changed since the last one: when the
+  // focus leaves, and before Enter acts.
+  _commit() {
+    if (this._value === this._committed) return;
+    this._committed = this._value;
+    this.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
   _onKeyDown(e) {
     if (e.key === 'Tab') return;
+    const before = this._value;
     if (e.key === 'Backspace') {
       // Soft mode: first edit clears the has-value placeholder (no-op in
       // aggressive mode, where focus already cleared it).
@@ -262,6 +307,8 @@ class CredentialPwd extends HTMLElement {
       if (this.pasted) { this.pasted = false; this._value = ''; }
       this._value = this._value.slice(0, -1);
     } else if (e.key === 'Enter') {
+      // as a native field: the change is told before Enter acts
+      this._commit();
       // Priority: explicit enter-btn-id → the form's default action button
       // → plain form submit → advance focus. We CLICK the default button
       // rather than calling form.requestSubmit(): requestSubmit() carries no
@@ -303,6 +350,7 @@ class CredentialPwd extends HTMLElement {
     this.classList.remove('field-invalid');
     this._render();
     e.preventDefault();
+    this._edited(before);
   }
 
   _focusNext() {
@@ -329,11 +377,14 @@ class CredentialPwd extends HTMLElement {
   }
 
   // ---
-  get value() { return this._value; }
+  get value() { return this._input ? this._value : (this._early || ''); }
 
   // ---
   set value(val) {
+    // Not built yet (made by program, not in the page): kept for the build
+    if (!this._input) { this._early = val || ''; return; }
     this._value = val || '';
+    this._committed = this._value;
     this._input.value = this._value;
     this.pasted = false;
     this.classList.remove('field-invalid');

@@ -30,6 +30,7 @@ Two visual modes:
 | Attribute | Description |
 |---|---|
 | `name="x"`              | tree name (used in paths and as the form field name) |
+| `src="id"`              | id of an element whose `textContent` is parsed as JSON to seed the initial values: a list of `[path, v, vt]`, or an object by sections (`{ "name": [[path, v, vt], …] }`), of which the tree takes the part under its own `name`. Without it, the `src` of the enclosing `<closure-checkbox-group>` |
 | `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `branch-name="omit"`    | leave the tree name out of the paths (`/<item>/…` instead of `/<name>/<item>/…`); default `include`. Also inherited from the enclosing `<closure-checkbox-group>` |
 | `expanded`              | render the full tree inline instead of the collapsed pill |
@@ -64,13 +65,14 @@ The form value is a minified JSON string with the shape:
 | Property | Description |
 |---|---|
 | `.value` (get) | the JSON string above |
+| `.value` (set) | restore from that JSON string, or from the list itself, as `setValues` does. An empty value (`''`, `null`) takes the tree back to what it was loaded with |
 
 ## Methods
 
 | Method | Description |
 |---|---|
 | `getValues()`     | array of `[path, v, vt]` for all nodes (only the active ones with `send-only-active`) |
-| `setValues(arr)`  | restore from `[[path, v, vt], …]` |
+| `setValues(arr)`  | restore from `[[path, v, vt], …]`. Before the tree has built itself the values are kept, and applied when it does |
 | `checkAll()`      | check every leaf |
 | `uncheckAll()`    | uncheck every leaf |
 | `getSummaryHTML()`| markdown-ish summary used by `<closure-summary>` |
@@ -113,6 +115,21 @@ Fired on any leaf or parent state change.
 > **Note:** `setValues` ignores entries whose `path` doesn't exist in
 > the current tree. Useful when restoring data from a wider permission
 > set than is currently displayed.
+
+> **Note — values given before the tree is built.** A tree builds itself
+> when the page ends loading, or right after it is added to a page already
+> loaded. `setValues()` and `.value` used before that are kept and applied
+> when it builds, after the values of `src`: what was given last is what
+> the tree shows.
+
+> **Note:** a tree with no `name` puts none in its paths (`/<item>/…`),
+> as with `branch-name="omit"`.
+
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: the values of `src`, or nothing checked. No `change` is
+> dispatched. A reset that a listener cancels (`preventDefault()`) leaves
+> it as it is.
 
 > **Note:** with `send-only-active` the value lists only what is on: a
 > leaf appears when it is checked (`[path, 1, null]`) and a parent when
@@ -180,6 +197,15 @@ class CheckboxTree extends HTMLElement {
       s.textContent = CheckboxTree._style;
       document.head.appendChild(s);
     }
+    // A value given before the element was upgraded (a bind in the copy of a
+    // card) is an own property that hides the accessor: it is taken out and
+    // given to the setter, which keeps it for the build
+    if (Object.prototype.hasOwnProperty.call(this, 'value')) {
+      var own = this.value;
+      delete this.value;
+      this.value = own;
+    }
+
     var self = this;
     var init = function() { self._build(); };
     if (document.readyState === 'loading') {
@@ -200,6 +226,13 @@ class CheckboxTree extends HTMLElement {
 
     // Load from data island
     this._loadFromSrc();
+    // Values given before the build (setValues, .value, a bind): they came
+    // after the markup was written, so they count over those of src
+    if (this._pendingValues) {
+      var pending = this._pendingValues;
+      this._pendingValues = null;
+      this.setValues(pending);
+    }
     this._updateFormValue();
 
     // A readonly attribute parsed before the build ran on an empty
@@ -622,10 +655,12 @@ class CheckboxTree extends HTMLElement {
   // Prefix shared by every path of this tree, used to pick its entries out
   // of a flat list. With the branch name omitted there is nothing to tell
   // the trees apart, so the prefix matches everything and setValues keeps
-  // only the paths this tree actually has.
+  // only the paths this tree actually has. A tree with no name puts none
+  // in its paths either.
   _pathPrefix() {
-    if (this._isBranchNameOmitted()) return '/';
-    return '/' + (this.getAttribute('name') || '') + '/';
+    var name = this.getAttribute('name') || '';
+    if (!name || this._isBranchNameOmitted()) return '/';
+    return '/' + name + '/';
   }
 
   // ---
@@ -653,6 +688,9 @@ class CheckboxTree extends HTMLElement {
   // ---
   setValues(arr) {
     if (!arr) return;
+    // Not built yet: there are no checkboxes to write. Kept, and applied
+    // when the tree builds itself
+    if (!this._treeRoot) { this._pendingValues = arr; return; }
 
     // Build lookup by path
     var lookup = {};
@@ -711,6 +749,13 @@ class CheckboxTree extends HTMLElement {
     if (!el) return;
     try {
       var data = JSON.parse(el.textContent);
+      // By sections ({ treeName: [...] }, what a group with
+      // output="sections" gives): the part under the name of this tree
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        var part = data[this.getAttribute('name') || ''];
+        if (Array.isArray(part) && part.length > 0) this.setValues(part);
+        return;
+      }
       if (!Array.isArray(data)) return;
       var prefix = this._pathPrefix();
       var subset = data.filter(function(entry) {
@@ -780,8 +825,31 @@ class CheckboxTree extends HTMLElement {
 
   // Setter so a server `set-value` (el.value = "[[path,v,vt],…]") actually
   // restores the tree instead of silently no-opping on a getter-only property.
+  // It takes the JSON text the getter gives, or the list itself. No value —
+  // a bind with no row, or with a row that lacks the field — leaves the tree
+  // as it was loaded.
   set value(v) {
+    if (v === null || v === undefined || v === '') { this._resetLoaded(); return; }
     try { this.setValues(typeof v === 'string' ? JSON.parse(v) : v); } catch (e) {}
+  }
+
+  // ---
+  // Back to what the tree was loaded with: the values of `src`, or nothing
+  // checked. It is what a reset of the form does.
+  _resetLoaded() {
+    this._pendingValues = null;
+    if (!this._treeRoot) return; // not built yet: the build loads src
+    this._treeRoot.querySelectorAll('input[type="checkbox"]').forEach(function(cb) {
+      cb.checked = false;
+      cb.indeterminate = false;
+    });
+    this._loadFromSrc();
+    if (!this.hasAttribute('expanded')) this._updateCollapsedState();
+    this._updateFormValue();
+  }
+
+  formResetCallback() {
+    this._resetLoaded();
   }
 
   // ---

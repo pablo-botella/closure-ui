@@ -1,5 +1,13 @@
 
 
+// True while the bundle itself is being evaluated. An element that was in
+// the page before the bundle (the bundle at the end of <body>, or with
+// `defer`) is upgraded during that time, when the components defined after
+// its own do not exist yet. The microtask runs as soon as the script of the
+// bundle ends. This file is the first of the bundle.
+var closureBundleLoading = true;
+queueMicrotask(function() { closureBundleLoading = false; });
+
 function closureFreeSubmit(el, url, defaultMethod, opts) {
   opts = opts || {};
   var method = defaultMethod || 'post';
@@ -228,6 +236,13 @@ function closureBindWrite(el, val) {
     el.setAttribute('value', val);
     return;
   }
+  if (tag === 'CLOSURE-CHECKBOX-TREE' || tag === 'CLOSURE-CHECKBOX-GROUP' || tag === 'CREDENTIAL-PWD') {
+    // Never as text: the tree would lose its items, the group its trees,
+    // and the password would be there to read. The value is left as a
+    // property of the element, which takes it when it builds itself
+    el.value = val;
+    return;
+  }
   var crlf = el.getAttribute('bind-crlf');
   if (crlf && val.indexOf('\n') >= 0) {
     // val is row data — escape it so only the author-provided
@@ -291,6 +306,15 @@ function closureBindRow(root, row, opts) {
       return;
     }
     if (bind.indexOf(',') >= 0) return; // several fields: only those buttons take them
+
+    // A tree of checkboxes, or a group of them, takes its value as the row
+    // holds it when that is a list or an object (a row that came as JSON):
+    // its text would not be the JSON they read
+    if (tag === 'CLOSURE-CHECKBOX-TREE' || tag === 'CLOSURE-CHECKBOX-GROUP') {
+      var at = closureRowField(row, bind, parents);
+      var held = at.row && Object.prototype.hasOwnProperty.call(at.row, at.name) ? at.row[at.name] : null;
+      if (held && typeof held === 'object') { el.value = held; return; }
+    }
 
     var val = closureRowText(row, bind, parents);
     var mapId = el.getAttribute('map-data-id');
@@ -702,8 +726,9 @@ customElements.define('signal-event', class extends HTMLElement {
     // A `no-cancel` timer survives disconnect (see disconnectedCallback). If the
     // node is reconnected while that timer is still pending, don't arm a second
     // one — the original still fires (and self-removes); a duplicate would
-    // dispatch the signal twice from a node that's about to vanish.
-    if (this._timer) return;
+    // dispatch the signal twice from a node that's about to vanish. The same
+    // holds while its event is owed (see _fire): the directive already ran.
+    if (this._timer || this._owed) return;
     // `delay="N"` (ms) turns this into a declarative timer bound to the node:
     // the event fires N ms after connect. Without it, fires immediately (in
     // document order, like any other directive — a same-response `redirect`
@@ -752,16 +777,32 @@ customElements.define('signal-event', class extends HTMLElement {
       }
     }
     const name = this.getAttribute('name');
-    if (name) {
-      const target = this._resolveTarget();
-      if (target) {
-        target.dispatchEvent(new CustomEvent(name, {
-          detail,
-          bubbles: this.hasAttribute('bubbles')
-        }));
-      }
+    if (name && closureBundleLoading) {
+      // The signal was in the page before the bundle: it fires while the
+      // bundle is still being evaluated, and whoever it is for — a
+      // <closure-template>, any component defined after this one — is not
+      // there yet. Its directive ran at once (what follows may count on it);
+      // the event goes when the bundle ends, and the node leaves after it.
+      this._owed = true;
+      queueMicrotask(() => {
+        this._owed = false;
+        this._dispatch(name, detail);
+        this.remove();
+      });
+      return;
     }
+    if (name) this._dispatch(name, detail);
     this.remove();
+  }
+
+  _dispatch(name, detail) {
+    const target = this._resolveTarget();
+    if (target) {
+      target.dispatchEvent(new CustomEvent(name, {
+        detail,
+        bubbles: this.hasAttribute('bubbles')
+      }));
+    }
   }
 
   // A macro that could not be expanded: a warning for a key that is missing, an
@@ -1301,6 +1342,8 @@ class CredentialPwd extends HTMLElement {
       document.head.appendChild(s);
     }
     this._value = '';
+    // the value the last `change` told of (or the one it was given by program)
+    this._committed = '';
     this.pasted = false;
     this.tabIndex = 0;
     // attributeChangedCallback fires before init for parsed attributes —
@@ -1353,6 +1396,21 @@ class CredentialPwd extends HTMLElement {
     });
     this.addEventListener('keydown', (e) => this._onKeyDown(e));
     this.addEventListener('paste', (e) => this._onPaste(e));
+    // `change` when the focus leaves, if the user changed the value
+    this.addEventListener('blur', () => this._commit());
+
+    // A value given before the element was built. In the copy of a card the
+    // element is not upgraded yet and the value is an own property, which
+    // hides the accessor; given by program before it is in the page, the
+    // setter kept it. An empty one changes nothing: the element stays as
+    // loaded, with the placeholder of `has-value`.
+    let early = this._early;
+    this._early = '';
+    if (Object.prototype.hasOwnProperty.call(this, 'value')) {
+      early = this.value;
+      delete this.value;
+    }
+    if (early) this.value = early;
   }
 
   disconnectedCallback() {
@@ -1363,6 +1421,7 @@ class CredentialPwd extends HTMLElement {
   // placeholder of an existing password when it carries `has-value`.
   _reset() {
     this._value = '';
+    this._committed = '';
     this._input.value = '';
     this.pasted = false;
     this.classList.remove('field-invalid');
@@ -1396,6 +1455,7 @@ class CredentialPwd extends HTMLElement {
   _onPaste(e) {
     const text = e.clipboardData.getData('text');
     if (!text) return;
+    const before = this._value;
     if (this._hasValue) this._hasValue = false; // first edit clears the placeholder state
     this._value = text;
     this._input.value = this._value;
@@ -1403,10 +1463,27 @@ class CredentialPwd extends HTMLElement {
     this.classList.remove('field-invalid');
     this._render();
     e.preventDefault();
+    this._edited(before);
+  }
+
+  // The user changed the value (a key, a paste, a deletion): `input`, as a
+  // native field says it. It is what marks a closure as dirty. A value set
+  // by program, or a reset of the form, says nothing.
+  _edited(before) {
+    if (this._value !== before) this.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  // `change`, once, for what the user changed since the last one: when the
+  // focus leaves, and before Enter acts.
+  _commit() {
+    if (this._value === this._committed) return;
+    this._committed = this._value;
+    this.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
   _onKeyDown(e) {
     if (e.key === 'Tab') return;
+    const before = this._value;
     if (e.key === 'Backspace') {
       // Soft mode: first edit clears the has-value placeholder (no-op in
       // aggressive mode, where focus already cleared it).
@@ -1414,6 +1491,8 @@ class CredentialPwd extends HTMLElement {
       if (this.pasted) { this.pasted = false; this._value = ''; }
       this._value = this._value.slice(0, -1);
     } else if (e.key === 'Enter') {
+      // as a native field: the change is told before Enter acts
+      this._commit();
       // Priority: explicit enter-btn-id → the form's default action button
       // → plain form submit → advance focus. We CLICK the default button
       // rather than calling form.requestSubmit(): requestSubmit() carries no
@@ -1455,6 +1534,7 @@ class CredentialPwd extends HTMLElement {
     this.classList.remove('field-invalid');
     this._render();
     e.preventDefault();
+    this._edited(before);
   }
 
   _focusNext() {
@@ -1481,11 +1561,14 @@ class CredentialPwd extends HTMLElement {
   }
 
   // ---
-  get value() { return this._value; }
+  get value() { return this._input ? this._value : (this._early || ''); }
 
   // ---
   set value(val) {
+    // Not built yet (made by program, not in the page): kept for the build
+    if (!this._input) { this._early = val || ''; return; }
     this._value = val || '';
+    this._committed = this._value;
     this._input.value = this._value;
     this.pasted = false;
     this.classList.remove('field-invalid');
@@ -3224,16 +3307,30 @@ class ClosureBtn extends HTMLElement {
     if (this._menuKeydown) document.removeEventListener('keydown', this._menuKeydown, true);
   }
 
-  static get observedAttributes() { return ['icon', 'disabled', 'menu', 'nolabel', 'label', 'width', 'readonly']; }
+  static get observedAttributes() { return ['icon', 'disabled', 'menu', 'nolabel', 'label', 'width', 'readonly', 'class']; }
 
-  attributeChangedCallback() {
-    if (this.shadowRoot) this._render();
+  attributeChangedCallback(name) {
+    if (!this.shadowRoot) return;
+    // The class of the host is what colours the anchor (primary, red…): it
+    // is copied there again, without painting the whole button — an open
+    // menu stays open
+    if (name === 'class') { this._syncClass(); return; }
+    this._render();
+  }
+
+  _isDisabled() {
+    const v = this.getAttribute('disabled');
+    return v === '' || v === 'disabled' || v === 'true';
+  }
+
+  _syncClass() {
+    const a = this.shadowRoot.querySelector('a');
+    if (a) a.className = (this.getAttribute('class') || '') + (this._isDisabled() ? ' disabled' : '');
   }
 
   _render() {
     const hasMenu = this.hasAttribute('menu');
-    const disabledVal = this.getAttribute('disabled');
-    const disabled = disabledVal === '' || disabledVal === 'disabled' || disabledVal === 'true';
+    const disabled = this._isDisabled();
     const readonly = this.hasAttribute('readonly');
     this.tabIndex = (disabled || readonly) ? -1 : 0;
     this.onkeydown = (e) => {
@@ -3333,7 +3430,7 @@ class ClosureBtn extends HTMLElement {
       a.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (!disabled && !readonly) toggle(!panel.classList.contains('open'));
+        if (!this._isDisabled() && !this.hasAttribute('readonly')) toggle(!panel.classList.contains('open'));
       });
 
       backdrop.addEventListener('click', () => toggle(false));
@@ -3396,31 +3493,18 @@ class ClosureBtn extends HTMLElement {
 
       content.appendChild(slot);
 
-      if (this.hasAttribute('free')) {
-        // Free mode: behave like form-btn (direct submit or btn-action)
-        const url = this.getAttribute('url') || '';
-        if (url) {
-          var self = this;
-          a.addEventListener('click', (e) => {
-            e.preventDefault();
-            if (disabled || readonly) return;
-            // `target`: the window (or frame) the answer opens in
-            closureFreeSubmit(self, url, 'post', { target: self.getAttribute('target') || '' });
-          });
-        } else {
-          a.addEventListener('click', (e) => {
-            e.preventDefault();
-            if (disabled || readonly) return;
-            this._dispatch();
-          });
-        }
-      } else {
-        a.addEventListener('click', (e) => {
-          e.preventDefault();
-          if (disabled || readonly) return;
-          this._dispatch();
-        });
-      }
+      // What the button does is read when it is pressed, not when it was
+      // painted: `free`, `url`, `target`, `disabled` and `readonly` may have
+      // changed since (a set-attribute of a response)
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (this._isDisabled() || this.hasAttribute('readonly')) return;
+        // Free mode with a url: the form is sent there. `target`: the
+        // window (or frame) the answer opens in
+        const url = this.hasAttribute('free') ? (this.getAttribute('url') || '') : '';
+        if (url) closureFreeSubmit(this, url, 'post', { target: this.getAttribute('target') || '' });
+        else this._dispatch();
+      });
 
       this.shadowRoot.innerHTML = '';
       this.shadowRoot.appendChild(style);
@@ -3774,6 +3858,7 @@ class ClosureSelect extends HTMLElement {
         } else if (tag === 'OPTGROUP') {
           const g = document.createElement('optgroup');
           g.label = child.getAttribute('label') || '';
+          if (child.hasAttribute('disabled')) g.disabled = true;
           copy(child, g);
           dst.appendChild(g);
         }
@@ -3788,6 +3873,13 @@ class ClosureSelect extends HTMLElement {
     this._select.disabled = this.hasAttribute('disabled');
     const label = this.getAttribute('label');
     if (label) this._select.title = label; else this._select.removeAttribute('title');
+  }
+
+  // A reset of the form: back to the option the markup marks `selected`,
+  // or to the first one. The options are read again from the markup, which
+  // is where that is written.
+  formResetCallback() {
+    this.refresh();
   }
 
   // Form participation only with a name (a nameless select is not a field).
@@ -5459,8 +5551,11 @@ class StatusKv extends HTMLElement {
       document.head.appendChild(s);
     }
     var key = this.getAttribute('key') || '';
-    var val = this.innerHTML;
-    this.innerHTML = '';
+    // The content is the value. Its nodes are moved, not written again: a
+    // control keeps what was typed in it, a listener stays, and a component
+    // inside is not built a second time
+    var content = Array.from(this.childNodes);
+    content.forEach(function(n) { n.remove(); });
     if (key) {
       var keyEl = document.createElement('span');
       keyEl.className = 'kv-key';
@@ -5479,7 +5574,7 @@ class StatusKv extends HTMLElement {
     }
     var valueEl = document.createElement('span');
     valueEl.className = 'kv-value';
-    valueEl.innerHTML = val;
+    content.forEach(function(n) { valueEl.appendChild(n); });
     this._valueEl = valueEl;
     valEl.appendChild(valueEl);
     if (this._suffix) {
@@ -8742,6 +8837,15 @@ class CheckboxTree extends HTMLElement {
       s.textContent = CheckboxTree._style;
       document.head.appendChild(s);
     }
+    // A value given before the element was upgraded (a bind in the copy of a
+    // card) is an own property that hides the accessor: it is taken out and
+    // given to the setter, which keeps it for the build
+    if (Object.prototype.hasOwnProperty.call(this, 'value')) {
+      var own = this.value;
+      delete this.value;
+      this.value = own;
+    }
+
     var self = this;
     var init = function() { self._build(); };
     if (document.readyState === 'loading') {
@@ -8762,6 +8866,13 @@ class CheckboxTree extends HTMLElement {
 
     // Load from data island
     this._loadFromSrc();
+    // Values given before the build (setValues, .value, a bind): they came
+    // after the markup was written, so they count over those of src
+    if (this._pendingValues) {
+      var pending = this._pendingValues;
+      this._pendingValues = null;
+      this.setValues(pending);
+    }
     this._updateFormValue();
 
     // A readonly attribute parsed before the build ran on an empty
@@ -9184,10 +9295,12 @@ class CheckboxTree extends HTMLElement {
   // Prefix shared by every path of this tree, used to pick its entries out
   // of a flat list. With the branch name omitted there is nothing to tell
   // the trees apart, so the prefix matches everything and setValues keeps
-  // only the paths this tree actually has.
+  // only the paths this tree actually has. A tree with no name puts none
+  // in its paths either.
   _pathPrefix() {
-    if (this._isBranchNameOmitted()) return '/';
-    return '/' + (this.getAttribute('name') || '') + '/';
+    var name = this.getAttribute('name') || '';
+    if (!name || this._isBranchNameOmitted()) return '/';
+    return '/' + name + '/';
   }
 
   // ---
@@ -9215,6 +9328,9 @@ class CheckboxTree extends HTMLElement {
   // ---
   setValues(arr) {
     if (!arr) return;
+    // Not built yet: there are no checkboxes to write. Kept, and applied
+    // when the tree builds itself
+    if (!this._treeRoot) { this._pendingValues = arr; return; }
 
     // Build lookup by path
     var lookup = {};
@@ -9273,6 +9389,13 @@ class CheckboxTree extends HTMLElement {
     if (!el) return;
     try {
       var data = JSON.parse(el.textContent);
+      // By sections ({ treeName: [...] }, what a group with
+      // output="sections" gives): the part under the name of this tree
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        var part = data[this.getAttribute('name') || ''];
+        if (Array.isArray(part) && part.length > 0) this.setValues(part);
+        return;
+      }
       if (!Array.isArray(data)) return;
       var prefix = this._pathPrefix();
       var subset = data.filter(function(entry) {
@@ -9342,8 +9465,31 @@ class CheckboxTree extends HTMLElement {
 
   // Setter so a server `set-value` (el.value = "[[path,v,vt],…]") actually
   // restores the tree instead of silently no-opping on a getter-only property.
+  // It takes the JSON text the getter gives, or the list itself. No value —
+  // a bind with no row, or with a row that lacks the field — leaves the tree
+  // as it was loaded.
   set value(v) {
+    if (v === null || v === undefined || v === '') { this._resetLoaded(); return; }
     try { this.setValues(typeof v === 'string' ? JSON.parse(v) : v); } catch (e) {}
+  }
+
+  // ---
+  // Back to what the tree was loaded with: the values of `src`, or nothing
+  // checked. It is what a reset of the form does.
+  _resetLoaded() {
+    this._pendingValues = null;
+    if (!this._treeRoot) return; // not built yet: the build loads src
+    this._treeRoot.querySelectorAll('input[type="checkbox"]').forEach(function(cb) {
+      cb.checked = false;
+      cb.indeterminate = false;
+    });
+    this._loadFromSrc();
+    if (!this.hasAttribute('expanded')) this._updateCollapsedState();
+    this._updateFormValue();
+  }
+
+  formResetCallback() {
+    this._resetLoaded();
   }
 
   // ---
@@ -9412,8 +9558,26 @@ class CheckboxGroup extends HTMLElement {
     }
     var self = this;
     this.addEventListener('change', function() { self._updateFormValue(); });
+
+    // A value given before the element was upgraded (a bind in the copy of a
+    // card) is an own property that hides the accessor: it is taken out and
+    // given to the setter, which keeps it until the group starts
+    if (Object.prototype.hasOwnProperty.call(this, 'value')) {
+      var own = this.value;
+      delete this.value;
+      this.value = own;
+    }
+
     var init = function() {
+      self._ready = true;
       self._loadFromSrc();
+      // Values given before the group started: they came after the markup
+      // was written, so they count over those of src
+      if (self._pendingValues !== undefined) {
+        var pending = self._pendingValues;
+        self._pendingValues = undefined;
+        self.setValues(pending);
+      }
       self._updateFormValue();
       // A readonly attribute parsed before the children existed had
       // nothing to propagate to — re-apply it now
@@ -9487,9 +9651,28 @@ class CheckboxGroup extends HTMLElement {
   }
 
   // Setter so a server `set-value` (el.value = JSON) restores the group instead
-  // of silently no-opping on a getter-only property.
+  // of silently no-opping on a getter-only property. It takes the JSON text
+  // the getter gives, or the list / object itself. No value — a bind with no
+  // row, or with a row that lacks the field — leaves the trees as they were
+  // loaded.
   set value(v) {
+    if (v === null || v === undefined || v === '') { this._resetLoaded(); return; }
     try { this.setValues(typeof v === 'string' ? JSON.parse(v) : v); } catch (e) {}
+  }
+
+  // Back to what the trees were loaded with: the values of `src`, or nothing
+  // checked. It is what a reset of the form does.
+  _resetLoaded() {
+    this._pendingValues = undefined;
+    if (!this._ready) return; // not started yet: the start loads src
+    this._getTrees().forEach(function(tree) {
+      if (typeof tree._resetLoaded === 'function') tree._resetLoaded();
+    });
+    this._updateFormValue();
+  }
+
+  formResetCallback() {
+    this._resetLoaded();
   }
 
   getValues() {
@@ -9497,6 +9680,9 @@ class CheckboxGroup extends HTMLElement {
   }
 
   setValues(data) {
+    // Before the group starts its trees may not be there to take them:
+    // kept, and applied when it starts
+    if (!this._ready) { this._pendingValues = data; return; }
     var trees = this._getTrees();
     var output = this.getAttribute('output') || 'flat';
 
@@ -9899,6 +10085,7 @@ customElements.define('closure-form-field', ClosureFormField);
 
 class ClosureFormRow extends HTMLElement {
   static _styleId = 'closure-form-row-default-style';
+  static _labelCount = 0; // for the ids of the labels that name a control
   static _style = [
     // Size presets via [density] on any ancestor
     '[density="sm"] { --cfr-font: 11px; --cfr-label-font: 9px; --cfr-padding: 2px 4px; --cfr-gap: 6px; --cfr-row-mb: 4px; --cfr-msg-font: 8px; --cfr-pwd-h: 18px; --cfr-pwd-lh: 12px; }',
@@ -9991,6 +10178,7 @@ class ClosureFormRow extends HTMLElement {
 
       field.appendChild(labelEl);
       field.appendChild(body);
+      self._nameControl(labelEl, body);
 
       var fieldLabels = field.getAttribute('labels') || labels;
       if (fieldLabels === 'side' || fieldLabels === 'left') field.setAttribute('labels-side', '');
@@ -10023,6 +10211,22 @@ class ClosureFormRow extends HTMLElement {
       });
       this._minObserver.observe(this);
     }
+  }
+
+  // The label is drawn in a <span>, which names nothing by itself: whoever
+  // does not see the page would hear the control with no name. The first
+  // control of the field — an <input> that is not hidden, a <select>, a
+  // <textarea> — is told that the label names it, unless it already has a
+  // name of its own (aria-label, aria-labelledby, a <label>).
+  _nameControl(labelEl, body) {
+    if (!labelEl.textContent) return;
+    var ctl = body.querySelector('input:not([type="hidden"]), select, textarea');
+    // the <input> inside a <credential-pwd> is not what the user reaches
+    if (!ctl || ctl.closest('credential-pwd')) return;
+    if (ctl.hasAttribute('aria-label') || ctl.hasAttribute('aria-labelledby')) return;
+    if (ctl.labels && ctl.labels.length) return;
+    if (!labelEl.id) labelEl.id = 'cfr-label-' + (++ClosureFormRow._labelCount);
+    ctl.setAttribute('aria-labelledby', labelEl.id);
   }
 
   _getFields() {
@@ -10285,9 +10489,32 @@ class FingerprintHands extends HTMLElement {
     this._initialized = true;
     if (!this.hasAttribute('tabindex')) this.setAttribute('tabindex', '0');
     if (this.hasAttribute('value')) this.value = this.getAttribute('value');
+    // The fingers it is loaded with: what a reset of the form, or an empty
+    // value, takes it back to
+    var self = this;
+    this._loaded = {};
+    FingerprintHands._fingers.forEach(function(f) { self._loaded[f] = self.getAttribute(f); });
     this._render();
     this._updateFormValue();
     this._bindKeyboard();
+  }
+
+  // ---
+  // Back to the fingers it was loaded with. Nothing is said: neither
+  // finger-click nor change.
+  _restoreLoaded() {
+    if (!this._loaded) return; // not in the page yet: nothing was loaded
+    var self = this;
+    FingerprintHands._fingers.forEach(function(f) {
+      var v = self._loaded[f];
+      if (self.getAttribute(f) === v) return;
+      if (v === null) self.removeAttribute(f);
+      else self.setAttribute(f, v);
+    });
+  }
+
+  formResetCallback() {
+    this._restoreLoaded();
   }
 
   // ---
@@ -10337,7 +10564,9 @@ class FingerprintHands extends HTMLElement {
 
   // ---
   set value(str) {
-    if (!str) return;
+    // No value — a bind with no row, or with a row that lacks the field:
+    // the fingers of the row before must not stay
+    if (!str) { this._restoreLoaded(); return; }
     var pairs = str.split(',');
     for (var i = 0; i < pairs.length; i++) {
       var kv = pairs[i].split(':');
@@ -10377,13 +10606,14 @@ class FingerprintHands extends HTMLElement {
         if (self._focusIdx < 0 || self.hasAttribute('readonly')) return;
         var finger = nav[self._focusIdx];
         var state = self._getState(finger);
-        if (self.hasAttribute('toggle') && state !== 'disabled') {
-          self.setAttribute(finger, state === 'on' ? '0' : '1');
-        }
+        var toggled = self.hasAttribute('toggle') && state !== 'disabled';
+        if (toggled) self.setAttribute(finger, state === 'on' ? '0' : '1');
         self.dispatchEvent(new CustomEvent('finger-click', {
           detail: { finger: finger, state: self._getState(finger) },
           bubbles: true
         }));
+        // the user changed a finger: `change`, which marks a closure as dirty
+        if (toggled) self.dispatchEvent(new Event('change', { bubbles: true }));
       }
     };
     this.addEventListener('focus', this._onFocus);
@@ -10466,13 +10696,14 @@ class FingerprintHands extends HTMLElement {
           var finger = el.getAttribute('data-finger');
           var state = self._getState(finger);
           if (state === 'disabled') return;
-          if (self.hasAttribute('toggle')) {
-            self.setAttribute(finger, state === 'on' ? '0' : '1');
-          }
+          var toggled = self.hasAttribute('toggle');
+          if (toggled) self.setAttribute(finger, state === 'on' ? '0' : '1');
           self.dispatchEvent(new CustomEvent('finger-click', {
             detail: { finger: finger, state: self._getState(finger) },
             bubbles: true
           }));
+          // the user changed a finger: `change`, which marks a closure as dirty
+          if (toggled) self.dispatchEvent(new Event('change', { bubbles: true }));
         });
       });
     }

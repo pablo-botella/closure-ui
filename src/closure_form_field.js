@@ -65,6 +65,16 @@ descendant gets moved into the `.cfr-body` wrapper at build time.
 > `<closure-form-row>`. With `cols` set on the row, only `min` / `max`
 > have any effect.
 
+> **Note — the name of the control.** The label is drawn in a `<span>`.
+> The row gives it an `id` and points the first control of the field at
+> it with `aria-labelledby` — an `<input>` that is not hidden, a
+> `<select>` or a `<textarea>` — so that whoever does not see the page
+> hears the label as the name of the control. A control that already has
+> a name (`aria-label`, `aria-labelledby`, a `<label>` of its own) is
+> left alone, and so is a field with no `label`. A component in the field
+> (`<credential-pwd>`, `<closure-select>`, a tree of checkboxes…) is not
+> named this way.
+
 ---
 %%>*/
 

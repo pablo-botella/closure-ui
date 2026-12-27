@@ -572,6 +572,17 @@ injected by buttons, with the live storage and event log.
 > registered when the signal fires — in a streamed response, place the
 > subscribing `<script>` earlier in the document than the `<signal-event>`.
 
+> **Note — a signal that is in the page before the bundle.** With the
+> bundle at the end of `<body>`, or loaded with `defer`, the signals the
+> page was written with fire while the bundle is being loaded, when the
+> components defined after `<signal-event>` — a `<closure-template>`, a
+> grid — are not there yet. For those signals the directive (`type`) runs
+> at once and the event is dispatched when the bundle has ended loading,
+> so it reaches a component of the page (`target-id`): an
+> `execute-template` at a template runs it. The node is removed after its
+> event, and the events keep the order of the signals. Nothing is put off
+> for a signal that arrives later, or with the bundle in `<head>`.
+
 > **Note:** by default the event is dispatched on `document` — the emitter
 > need not know who listens (the point of the pub/sub split), and a scoped
 > listener filters inside its handler. For a **targeted** dispatch prefer
@@ -1096,6 +1107,15 @@ optional extras for dialogs, not requirements.
 | `.pasted` (bool)   | `true` if the current value came from a paste |
 
 ## Events
+
+| Event | Bubbles | Fired when |
+|---|---|---|
+| `input`  | yes | the user changed the value: a key, a paste, a deletion |
+| `change` | yes | the focus leaves the field, or Enter is pressed, and the value is another one than at the last `change` |
+
+They are the events of a native field, so a `<target-closure>` counts the
+edit as unsaved changes. Neither is dispatched when the value is set by
+program (`.value`) or by a reset of the form.
 
 The native `invalid` event is intercepted: instead of letting the browser
 show its tooltip, the host gets the `.field-invalid` class so callers
@@ -2312,6 +2332,13 @@ Class variants apply built-in colours and sizes:
 > still occupies the grid cell. Use `disabled` if you want the button
 > visually present but inactive.
 
+> **Note — read when it is pressed.** What a button does is decided when
+> it is pressed: `free`, `url`, `target`, the method, `disabled`,
+> `readonly` and the `data-*` are read at that moment, so a change made
+> after the button was painted — a `set-attribute` of a response — counts.
+> The `class` is followed too: a variant added or removed later
+> (`add-class`, `remove-class`) shows at once, and an open menu stays open.
+
 ---
 
 # `<closure-btn-item>`
@@ -2430,8 +2457,8 @@ enclosing `<form>` as a field (form-associated) without acting on its own.
 ## Children
 
 `<option value="x" [selected] [disabled] [data-*]>Label</option>` elements, as in a
-native `<select>`; `<optgroup>` is accepted too. Changing the light-DOM options
-after connect requires `refresh()`.
+native `<select>`; `<optgroup>` is accepted too, with its `label` and its
+`disabled`. Changing the light-DOM options after connect requires `refresh()`.
 
 ## Properties / methods
 
@@ -2494,6 +2521,13 @@ Consumed (with fallbacks):
 > `<target-closure>` to accept it as a source: the closure reads
 > `getBtnData()` from the element that dispatched `btn-action` (or from
 > `detail.source`), whatever its tag.
+
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: the option the markup marks `selected`, or the first
+> one. The options are read again from the markup, as `refresh()` does. No
+> `change` is dispatched, so the select does not act. A reset that a
+> listener cancels (`preventDefault()`) leaves it as it is.
 
 > **Note:** the inner `<select>` lives in the shadow DOM, so page CSS cannot
 > reach it: use the `--select-*` variables (or the shared tokens) to restyle
@@ -3332,10 +3366,13 @@ for free-form content use `<status-part>`.
 
 ## Behaviour
 
-> **Note:** on connect the host's existing innerHTML is **moved** into a
-> `.kv-val` span. Subsequent writes to the host's `innerHTML` would
-> overwrite both the key and value spans — use `.value` (or
-> `querySelector('.kv-val').innerHTML`) to update.
+> **Note:** on connect the content of the host is **moved** into a
+> `.kv-value` span (inside `.kv-val`, between the prefix and the suffix).
+> Its nodes are moved, not written again: a control keeps what was typed
+> in it, and a listener or a component inside goes on being the same one.
+> Subsequent writes to the host's `innerHTML` would overwrite both the key
+> and value spans — use `.value` (or `querySelector('.kv-value').innerHTML`)
+> to update.
 
 ---
 
@@ -3978,9 +4015,11 @@ before it is copied: a card can then hold any component — a
 itself in its card, with the values of its row. A component is bound before
 it builds itself, so it receives the value where it will read it: a
 `<closure-select>` gets the `<option>` of that value chosen, a
-`<fingerprint-hands>` its `value` attribute, and any other component the
-value as its content, which is what a display component such as
-`<status-kv>` reads. A card of plain markup, with no components, can also
+`<fingerprint-hands>` its `value` attribute, a `<closure-checkbox-tree>`,
+a `<closure-checkbox-group>` and a `<credential-pwd>` their value — kept
+until they build themselves, never written as content — and any other
+component the value as its content, which is what a display component
+such as `<status-kv>` reads. A card of plain markup, with no components, can also
 be written directly inside `<grid-card>`.
 
 Everything else is the grid as always — rows written in the page or asked
@@ -4498,6 +4537,14 @@ empty, or without tooltip, instead of showing the bare words of the format.
 > replacing their internal structure. Other elements get `textContent`
 > (or `innerHTML` when `bind-crlf` is set).
 
+> **Note:** a `<closure-checkbox-tree>`, a `<closure-checkbox-group>` and
+> a `<credential-pwd>` are never written as content, built or not: they
+> take the value as their `.value`. For a tree or a group the field holds
+> what their `.value` gives — that JSON as text, or the list / object
+> itself when the row came as JSON. A row that lacks the field, or no
+> row, leaves a tree, a group and a `<fingerprint-hands>` as they were
+> loaded.
+
 > **Note:** when a `<data-map>` resolution returns a `color` field, that
 > colour is applied to the bound element's `style.color`. Cleared on the
 > next bind without a colour.
@@ -4547,6 +4594,7 @@ Two visual modes:
 | Attribute | Description |
 |---|---|
 | `name="x"`              | tree name (used in paths and as the form field name) |
+| `src="id"`              | id of an element whose `textContent` is parsed as JSON to seed the initial values: a list of `[path, v, vt]`, or an object by sections (`{ "name": [[path, v, vt], …] }`), of which the tree takes the part under its own `name`. Without it, the `src` of the enclosing `<closure-checkbox-group>` |
 | `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 | `branch-name="omit"`    | leave the tree name out of the paths (`/<item>/…` instead of `/<name>/<item>/…`); default `include`. Also inherited from the enclosing `<closure-checkbox-group>` |
 | `expanded`              | render the full tree inline instead of the collapsed pill |
@@ -4581,13 +4629,14 @@ The form value is a minified JSON string with the shape:
 | Property | Description |
 |---|---|
 | `.value` (get) | the JSON string above |
+| `.value` (set) | restore from that JSON string, or from the list itself, as `setValues` does. An empty value (`''`, `null`) takes the tree back to what it was loaded with |
 
 ## Methods
 
 | Method | Description |
 |---|---|
 | `getValues()`     | array of `[path, v, vt]` for all nodes (only the active ones with `send-only-active`) |
-| `setValues(arr)`  | restore from `[[path, v, vt], …]` |
+| `setValues(arr)`  | restore from `[[path, v, vt], …]`. Before the tree has built itself the values are kept, and applied when it does |
 | `checkAll()`      | check every leaf |
 | `uncheckAll()`    | uncheck every leaf |
 | `getSummaryHTML()`| markdown-ish summary used by `<closure-summary>` |
@@ -4630,6 +4679,21 @@ Fired on any leaf or parent state change.
 > **Note:** `setValues` ignores entries whose `path` doesn't exist in
 > the current tree. Useful when restoring data from a wider permission
 > set than is currently displayed.
+
+> **Note — values given before the tree is built.** A tree builds itself
+> when the page ends loading, or right after it is added to a page already
+> loaded. `setValues()` and `.value` used before that are kept and applied
+> when it builds, after the values of `src`: what was given last is what
+> the tree shows.
+
+> **Note:** a tree with no `name` puts none in its paths (`/<item>/…`),
+> as with `branch-name="omit"`.
+
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: the values of `src`, or nothing checked. No `change` is
+> dispatched. A reset that a listener cancels (`preventDefault()`) leaves
+> it as it is.
 
 > **Note:** with `send-only-active` the value lists only what is on: a
 > leaf appears when it is checked (`[path, 1, null]`) and a parent when
@@ -4711,7 +4775,7 @@ selection state between them.
 | `branch-name="omit"` | child trees leave their own name out of the paths (`/<item>/…`); default `include` (`/<treeName>/<item>/…`) |
 | `readonly`           | propagates `readonly` to every child tree |
 | `send-only-active`   | child trees emit only the nodes that are on (checked leaves, parents not fully off) instead of every node |
-| `src="id"`           | id of an element whose `textContent` is parsed as JSON to seed initial values |
+| `src="id"`           | id of an element whose `textContent` is parsed as JSON to seed initial values: a flat list or an object by sections, whatever `output` says |
 | `summary="id"`       | id of a paired `<closure-summary>` to refresh on changes |
 
 ## Children
@@ -4766,13 +4830,14 @@ group emits, so with `omit` it carries no tree-name segment either.
 | Property | Description |
 |---|---|
 | `.value` (get) | the JSON string above |
+| `.value` (set) | restore from that JSON string, or from the list / object itself, as `setValues` does. An empty value (`''`, `null`) takes the trees back to what they were loaded with |
 
 ## Methods
 
 | Method | Description |
 |---|---|
 | `getValues()`        | structured data (array or object depending on `output`) |
-| `setValues(data)`    | restore from a matching shape |
+| `setValues(data)`    | restore from a matching shape. Before the group has started the values are kept, and applied when it does |
 | `checkAll()`         | check every leaf in every tree |
 | `uncheckAll()`       | clear every leaf in every tree |
 | `getSummaryHTML()`   | concatenated summary of every tree (consumed by `<closure-summary>`) |
@@ -4821,7 +4886,22 @@ group emits, so with `omit` it carries no tree-name segment either.
 > [`<closure-checkbox-tree>`](#closure-checkbox-tree) for the exact rule.
 
 > **Note:** `src` is read once on connect. To re-seed later, call
-> `setValues(...)` with the new payload.
+> `setValues(...)` with the new payload. It may hold either form of the
+> data: from an object by sections each tree takes the part under its own
+> name, also in a group with `output="flat"`.
+
+> **Note — values given before the group starts.** The group and its trees
+> start when the page ends loading, or right after they are added to a
+> page already loaded. `setValues()` and `.value` used before that are
+> kept and applied then, after the values of `src`: what was given last
+> is what the trees show.
+
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: the values of `src`, or nothing checked, in every
+> tree. No `change` is dispatched, and the paired `<closure-summary>` is
+> refreshed. A reset that a listener cancels (`preventDefault()`) leaves
+> it as it is.
 
 ---
 
@@ -5186,6 +5266,16 @@ descendant gets moved into the `.cfr-body` wrapper at build time.
 > `<closure-form-row>`. With `cols` set on the row, only `min` / `max`
 > have any effect.
 
+> **Note — the name of the control.** The label is drawn in a `<span>`.
+> The row gives it an `id` and points the first control of the field at
+> it with `aria-labelledby` — an `<input>` that is not hidden, a
+> `<select>` or a `<textarea>` — so that whoever does not see the page
+> hears the label as the name of the control. A control that already has
+> a name (`aria-label`, `aria-labelledby`, a `<label>` of its own) is
+> left alone, and so is a field with no `label`. A component in the field
+> (`<credential-pwd>`, `<closure-select>`, a tree of checkboxes…) is not
+> named this way.
+
 ---
 
 # `<closure-data-source>`
@@ -5311,16 +5401,20 @@ Disabled fingers are encoded as `-1` so the server can distinguish
 | Property | Description |
 |---|---|
 | `.value` (get) | the form-value string above |
-| `.value` (set) | parses the form-value format and applies it as attributes |
+| `.value` (set) | parses the form-value format and applies it as attributes. An empty value (`''`, `null`) takes it back to the fingers it was loaded with |
 
 ## Events
 
 | Event | Bubbles | Detail |
 |---|---|---|
 | `finger-click` | yes | `{ finger, state }` (state after the click) |
+| `change`       | yes | (none) |
 
-Fired on click, on Space, and on Enter when the focus indicator is on a
-non-disabled finger.
+`finger-click` is fired on click, on Space, and on Enter when the focus
+indicator is on a non-disabled finger. `change` comes after it when that
+click or key changed the finger (with `toggle`), so a `<target-closure>`
+counts it as unsaved changes; it is not dispatched when `.value` or an
+attribute is set by program, nor by a reset of the form.
 
 ## Example
 
@@ -5356,6 +5450,12 @@ non-disabled finger.
 > **Note:** without `toggle` the click still fires `finger-click` but
 > doesn't change state — useful for read-only displays where the host
 > wants to react to clicks externally.
+
+> **Note:** a reset of the form (`form.reset()`, a `<button type="reset">`,
+> `<response-item type="reset-form">`) takes the field back to the state it
+> was loaded with: the fingers it had when it came to the page. Neither
+> `finger-click` nor `change` is dispatched. A reset that a listener
+> cancels (`preventDefault()`) leaves it as it is.
 
 ---
 

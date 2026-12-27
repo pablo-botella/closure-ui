@@ -47,10 +47,13 @@ for free-form content use `<status-part>`.
 
 ## Behaviour
 
-> **Note:** on connect the host's existing innerHTML is **moved** into a
-> `.kv-val` span. Subsequent writes to the host's `innerHTML` would
-> overwrite both the key and value spans — use `.value` (or
-> `querySelector('.kv-val').innerHTML`) to update.
+> **Note:** on connect the content of the host is **moved** into a
+> `.kv-value` span (inside `.kv-val`, between the prefix and the suffix).
+> Its nodes are moved, not written again: a control keeps what was typed
+> in it, and a listener or a component inside goes on being the same one.
+> Subsequent writes to the host's `innerHTML` would overwrite both the key
+> and value spans — use `.value` (or `querySelector('.kv-value').innerHTML`)
+> to update.
 
 ---
 %%>*/
@@ -97,8 +100,11 @@ class StatusKv extends HTMLElement {
       document.head.appendChild(s);
     }
     var key = this.getAttribute('key') || '';
-    var val = this.innerHTML;
-    this.innerHTML = '';
+    // The content is the value. Its nodes are moved, not written again: a
+    // control keeps what was typed in it, a listener stays, and a component
+    // inside is not built a second time
+    var content = Array.from(this.childNodes);
+    content.forEach(function(n) { n.remove(); });
     if (key) {
       var keyEl = document.createElement('span');
       keyEl.className = 'kv-key';
@@ -117,7 +123,7 @@ class StatusKv extends HTMLElement {
     }
     var valueEl = document.createElement('span');
     valueEl.className = 'kv-value';
-    valueEl.innerHTML = val;
+    content.forEach(function(n) { valueEl.appendChild(n); });
     this._valueEl = valueEl;
     valEl.appendChild(valueEl);
     if (this._suffix) {
