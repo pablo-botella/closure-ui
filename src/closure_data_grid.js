@@ -43,7 +43,7 @@ Dynamic requests expect JSON by default. Set `response="g-row"` on
 | `<query-definition>`| dynamic-mode endpoint and defaults |
 | `<query-param>`     | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`   | markup rendered when the result set is empty |
-| `<on-fetch-error>`  | markup rendered on network / HTTP error |
+| `<on-fetch-error>`  | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` — see *Behaviour* |
 | `<filter-preset>`   | apply a predefined filter set to the grid |
 
 (See [child elements](#closure-data-grid-children) below for details.)
@@ -139,6 +139,13 @@ The child applies the filter locally:
   </g-row>
 </closure-data-grid>
 ```
+
+A detail shows nothing and asks for nothing while its master gives it
+nothing: no current row or, with `detail-key`, a row with no value in the
+master field (missing, `null` or empty). It has then no rows and no current
+row, and says so once (`row-select` and `row-focus` with `row: null`). A
+filter it is given meanwhile is kept and applied when the master has a row
+again; `refresh()` does nothing until then.
 
 ## Selection vs focus
 
@@ -663,6 +670,15 @@ effect because sizing is calculated per column, not per cell.
 
 ## Behaviour
 
+> **Note — when the rows cannot be had.** A request for rows fails when
+> the network does, when the server answers with an HTTP status of error,
+> or when the answer carries `error`. The grid then paints
+> `<on-fetch-error>` in the place of the rows — without it, the text of the
+> error: the `error` of the answer, or `HTTP 500`. It is left with no rows
+> and no current row, and says so (`row-select` and `row-focus` with
+> `row: null`): the rows it had are not there for a shortcut or a footer
+> button to act on. `refresh()` asks again.
+
 > **Note — starting position of inline rows.** An inline grid starts on its
 > first row. To start elsewhere, write next to the rows the same
 > `<query-result>` a `response="g-row"` answer carries: `offset` is the
@@ -1091,6 +1107,7 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   _fetchStatic() {
+    if (this._detailIdle) return; // a detail asks for nothing while its master gives it nothing
     const qd = this._queryDef;
     const params = this._resolveParams();
     const url = qd.url;
@@ -1139,6 +1156,7 @@ class ClosureDataGrid extends HTMLElement {
   // ---
   // `byKey`: the keyboard asked for the page (see _keyPage)
   _fetchDynamic(byKey) {
+    if (this._detailIdle) return; // a detail asks for nothing while its master gives it nothing
     const qd = this._queryDef;
     const params = this._resolveParams();
     const url = qd.url;
@@ -1198,7 +1216,20 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
+  // The answer of a query, read. An HTTP status of error is an error whatever
+  // the body is: its text is the `error` of a JSON body, or the status.
   _readQueryResponse(response, def) {
+    if (!response.ok) {
+      const status = 'HTTP ' + response.status;
+      return Promise.resolve(response.text()).then(text => {
+        let msg = '';
+        try {
+          const body = JSON.parse(text);
+          if (body && typeof body.error === 'string') msg = body.error;
+        } catch (e) { /* not JSON: the status says it */ }
+        return { error: msg || status };
+      }, () => ({ error: status }));
+    }
     def = def || this._queryDef;
     if (!def || def.response !== 'g-row') return response.json();
     return response.text().then(html => this._parseGRowResponse(html));
@@ -1236,7 +1267,22 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
+  // The rows could not be had. The ones the grid had are not on show any
+  // more, so they are not its rows either: no row is the current one, and
+  // nothing is left for a shortcut or a footer button to act on. A dynamic
+  // grid keeps its page and its total, so the page buttons still ask.
   _showError(msg) {
+    this._rows = [];
+    if (!this._isDynamic) {
+      this._allRows = [];
+      this._total = 0;
+      this._currentPage = 1;
+    }
+    this._selectedIdx = -1;
+    this._selectedAbs = -1;
+    this._curRow = null;
+    this._pendingFocusIdx = null;
+    this._keepFocus(this._tbody);
     this._tbody.innerHTML = '';
     const tr = document.createElement(this._isCard ? 'div' : 'tr');
     const td = document.createElement(this._isCard ? 'div' : 'td');
@@ -1250,6 +1296,7 @@ class ClosureDataGrid extends HTMLElement {
     tr.appendChild(td);
     this._tbody.appendChild(tr);
     this._updatePagination();
+    this._dispatchEmptySelection();
   }
 
   // ---
@@ -1557,6 +1604,9 @@ class ClosureDataGrid extends HTMLElement {
     // Render first page
     this._renderPage();
     this._syncColWidths();
+    // A detail that starts with no rows is waiting for a row of its master
+    // (see _detailClear), and has just said that it has none
+    this._detailIdle = !!this._detailOf && this._selectedIdx < 0;
     // max-rows cap: applies regardless of page-size mode (e.g. with
     // page-size="all" + static data, this limits visible rows and scrolls
     // the body for the rest).
@@ -1627,17 +1677,25 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
+  // The master has another current row, or none. A detail has nothing to
+  // show while its master gives it nothing: no current row or, when the
+  // detail is filtered by a key, a row with no value in that field.
   _refreshFromMaster(row) {
     this._masterRow = row || null;
+    const byKey = !!this._detailKey && !this._detailRows;
+    let masterValue;
+    if (this._masterRow && byKey) {
+      masterValue = this._readPath(this._masterRow, this._detailMasterKey);
+      if (masterValue === null || masterValue === '') masterValue = undefined;
+    }
+    if (!this._masterRow || (byKey && masterValue === undefined)) {
+      this._detailClear();
+      return;
+    }
+    this._detailIdle = false;
     this._currentPage = 1;
     this._selectedIdx = 0;
     this._selectedAbs = 0;
-
-    if (!this._masterRow) {
-      if (this._detailKey) this._clearDetailFilterRows();
-      else this._setRows([]);
-      return;
-    }
 
     if (this._detailRows) {
       const rows = this._readPath(this._masterRow, this._detailRows);
@@ -1646,12 +1704,8 @@ class ClosureDataGrid extends HTMLElement {
     }
 
     if (this._detailKey) {
-      const masterValue = this._readPath(this._masterRow, this._detailMasterKey);
       this._detailFilters = {};
-      if (this._filters) delete this._filters[this._detailKey];
-      if (masterValue !== undefined && masterValue !== null && masterValue !== '') {
-        this._detailFilters[this._detailKey] = String(masterValue);
-      }
+      this._detailFilters[this._detailKey] = String(masterValue);
       this._filters = { ...(this._filters || {}), ...this._detailFilters };
       this._applyFilterMode();
       return;
@@ -1671,27 +1725,31 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _showRows(rows) {
-    const allRows = this._allRows;
-    this._allRows = rows || [];
-    this._applyFilters();
-    this._allRows = allRows;
+  // The master gives nothing: the detail is left with no rows and no current
+  // row, and says so once. An answer that is on its way is for a row the
+  // master no longer gives: it is not painted when it comes. While this
+  // lasts (_detailIdle) the detail asks for nothing and paints nothing: a
+  // filter is kept for the next row of the master, refresh() does nothing.
+  _detailClear() {
+    if (this._detailKey) {
+      delete this._detailFilters[this._detailKey];
+      if (this._filters) delete this._filters[this._detailKey];
+    }
+    if (this._detailIdle) return;
+    this._detailIdle = true;
+    this._fetchSeq = (this._fetchSeq || 0) + 1;
+    this._fetching = false;
+    this._keyFetch = 0;
+    this._fetchLost = false;
+    this._pendingFocusIdx = null;
+    this._currentPage = 1;
+    this._rows = [];
+    this._total = 0;
+    // Rows written in the page and filtered by the key stay for the next
+    // row of the master; any others came from the master or from a server
+    if (!this._detailKey || this._detailRows || this._queryDef) this._allRows = [];
     this._renderPage();
     this._syncColWidths();
-  }
-
-  // ---
-  _clearDetailFilterRows() {
-    if (this._detailKey) delete this._detailFilters[this._detailKey];
-    if (this._detailKey && this._filters) delete this._filters[this._detailKey];
-    if (this._isDynamic || this._isStaticByRequest) {
-      this._rows = [];
-      this._total = 0;
-      this._renderPage(false, this._isDynamic);
-      this._syncColWidths();
-      return;
-    }
-    this._showRows([]);
   }
 
   // ---
@@ -1935,6 +1993,22 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
+  // `el` is about to be taken away to be painted again: the body, or one
+  // row. A focus that is on something of it — a button of a card — would go
+  // with it and leave the keyboard with nobody, so the grid takes it. Not
+  // from a field: the keyboard was the field's, and what is being typed
+  // must not turn into shortcuts.
+  _keepFocus(el) {
+    const act = document.activeElement;
+    if (!act || act === this || !el.contains(act)) return;
+    let deep = act;
+    while (deep.shadowRoot && deep.shadowRoot.activeElement) deep = deep.shadowRoot.activeElement;
+    if (deep.isContentEditable ||
+        deep.closest('input, textarea, select, closure-select, credential-pwd')) return;
+    this.focus({ preventScroll: true });
+  }
+
+  // ---
   // `byKey`: the keyboard brought the page — 'local' with rows that were
   // here, 'page' with a page that came from the server (see _selectRow)
   _renderPage(focusLast, isDynamicData, byKey) {
@@ -1959,19 +2033,7 @@ class ClosureDataGrid extends HTMLElement {
       pageRows = this._rows.slice(start, start + ps);
     }
 
-    // The rows are taken away: a focus that is on something of a row — a
-    // button of a card — would go with them and leave the keyboard with
-    // nobody, so the grid takes it. Not from a field: the keyboard was the
-    // field's, and what is being typed must not turn into shortcuts.
-    const act = document.activeElement;
-    if (act && act !== this && this._tbody.contains(act)) {
-      let deep = act;
-      while (deep.shadowRoot && deep.shadowRoot.activeElement) deep = deep.shadowRoot.activeElement;
-      if (!deep.isContentEditable &&
-          !deep.closest('input, textarea, select, closure-select, credential-pwd')) {
-        this.focus({ preventScroll: true });
-      }
-    }
+    this._keepFocus(this._tbody);
     this._tbody.innerHTML = '';
 
     if (pageRows.length === 0) {
@@ -2692,10 +2754,27 @@ class ClosureDataGrid extends HTMLElement {
     // they don't track their row. Close any open one on scroll — grid body or
     // page — so it never floats detached. capture:true catches the (non-
     // bubbling) scroll from the inner body wrap as well as window scroll.
-    this._onScrollClosePanels = () => {
+    this._onScrollClosePanels = e => {
       document.querySelectorAll('.dg-action-panel-open').forEach(p => { p.style.display = 'none'; p.classList.remove('dg-action-panel-open'); });
+      // The native menus of this grid too, when what scrolls moves its rows:
+      // the body, something the grid is in, the page. A scroll inside the
+      // menu, or of another part of the page, leaves it open.
+      const t = e && e.target;
+      if (t && t !== window && !(t.contains && t.contains(this._bodyWrap))) return;
+      this._tbody.querySelectorAll('[popover]').forEach(p => {
+        if (p.matches(':popover-open')) p.hidePopover();
+      });
     };
     window.addEventListener('scroll', this._onScrollClosePanels, { capture: true, passive: true });
+
+    // The header is a table of its own: when columns wider than the grid
+    // make the body scroll sideways, it goes with it
+    if (this._headTable) {
+      const headWrap = this._headTable.parentElement;
+      this._bodyWrap.addEventListener('scroll', () => {
+        if (headWrap.scrollLeft !== this._bodyWrap.scrollLeft) headWrap.scrollLeft = this._bodyWrap.scrollLeft;
+      }, { passive: true });
+    }
 
     // Mouseover
     this._tbody.addEventListener('mouseover', () => {
@@ -2826,6 +2905,8 @@ class ClosureDataGrid extends HTMLElement {
     // Filter change
     this.addEventListener('filter-change', e => {
       this._filters = { ...(e.detail || {}), ...(this._detailFilters || {}) };
+      // A detail with no row of its master keeps the filter for when it has one
+      if (this._detailIdle) return;
       this._applyFilterMode();
     });
 
@@ -3017,6 +3098,7 @@ class ClosureDataGrid extends HTMLElement {
       const open = Array.from(oldTr.querySelectorAll('details')).map(d => d.open);
       tr.querySelectorAll('details').forEach((d, n) => { if (n < open.length) d.open = open[n]; });
     }
+    this._keepFocus(oldTr);
     oldTr.replaceWith(tr);
     this._syncColWidths(); // re-fit columns (auto-fit only; no-op otherwise)
   }
@@ -3039,6 +3121,11 @@ class ClosureDataGrid extends HTMLElement {
     const def = this._singleRowDef;
     row = row || this.selectedRow;
     if (!def || !def.url || !row || !this._rows || this._rows.indexOf(row) < 0) return;
+    // Only the last request made for a row counts: an older one that is
+    // answered later brings older data
+    if (!this._rowAsks) this._rowAsks = new WeakMap();
+    const ask = (this._rowAsks.get(row) || 0) + 1;
+    this._rowAsks.set(row, ask);
     const params = this._resolveParams(def, row);
     const fetchOpts = { method: def.method, credentials: 'same-origin' };
     let fetchUrl = def.url;
@@ -3055,13 +3142,13 @@ class ClosureDataGrid extends HTMLElement {
         return this._readQueryResponse(r, def);
       })
       .then(resp => {
-        if (!resp) return;
+        if (!resp || this._rowAsks.get(row) !== ask) return;
         if (resp.error) { console.warn('single-row: ' + resp.error); return; }
         const fresh = (resp.data || [])[0];
         if (fresh && typeof fresh === 'object') this._replaceRow(row, fresh);
         else if (resp.result && resp.result.remove) this._removeRow(row);
       })
-      .catch(err => console.error('single-row fetch error:', err));
+      .catch(err => { if (this._rowAsks.get(row) === ask) console.error('single-row fetch error:', err); });
   }
 
   // ---
@@ -3100,6 +3187,7 @@ class ClosureDataGrid extends HTMLElement {
   // the user is on (refresh() goes back to the first page). An inline grid has
   // nobody to ask: its rows came written in the page.
   _reloadPage() {
+    if (this._detailIdle) return;
     const idx = this._selectedIdx < 0 ? 0 : this._selectedIdx;
     if (this._isDynamic) {
       this._pendingFocusIdx = idx;
@@ -3170,6 +3258,8 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   refresh(opts) {
+    // A detail with no row of its master has nothing to ask for, nor to paint
+    if (this._detailIdle) return;
     this._currentPage = 1;
     this._selectedIdx = 0;
     this._selectedAbs = 0;

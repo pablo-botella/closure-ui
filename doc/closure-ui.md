@@ -3351,7 +3351,7 @@ Dynamic requests expect JSON by default. Set `response="g-row"` on
 | `<query-definition>`| dynamic-mode endpoint and defaults |
 | `<query-param>`     | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`   | markup rendered when the result set is empty |
-| `<on-fetch-error>`  | markup rendered on network / HTTP error |
+| `<on-fetch-error>`  | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` — see *Behaviour* |
 | `<filter-preset>`   | apply a predefined filter set to the grid |
 
 (See [child elements](#closure-data-grid-children) below for details.)
@@ -3447,6 +3447,13 @@ The child applies the filter locally:
   </g-row>
 </closure-data-grid>
 ```
+
+A detail shows nothing and asks for nothing while its master gives it
+nothing: no current row or, with `detail-key`, a row with no value in the
+master field (missing, `null` or empty). It has then no rows and no current
+row, and says so once (`row-select` and `row-focus` with `row: null`). A
+filter it is given meanwhile is kept and applied when the master has a row
+again; `refresh()` does nothing until then.
 
 ## Selection vs focus
 
@@ -3971,6 +3978,15 @@ effect because sizing is calculated per column, not per cell.
 
 ## Behaviour
 
+> **Note — when the rows cannot be had.** A request for rows fails when
+> the network does, when the server answers with an HTTP status of error,
+> or when the answer carries `error`. The grid then paints
+> `<on-fetch-error>` in the place of the rows — without it, the text of the
+> error: the `error` of the answer, or `HTTP 500`. It is left with no rows
+> and no current row, and says so (`row-select` and `row-focus` with
+> `row: null`): the rows it had are not there for a shortcut or a footer
+> button to act on. `refresh()` asks again.
+
 > **Note — starting position of inline rows.** An inline grid starts on its
 > first row. To start elsewhere, write next to the rows the same
 > `<query-result>` a `response="g-row"` answer carries: `offset` is the
@@ -4043,7 +4059,7 @@ trivial implementation and are always loaded as a set.
 | `<query-definition>` | dynamic-mode endpoint: `url`, default headers / params. With `name="single-row"`, the query that asks for one row |
 | `<query-param>`      | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`    | markup rendered when the grid has no rows |
-| `<on-fetch-error>`   | markup rendered on dynamic-mode fetch failure |
+| `<on-fetch-error>`   | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` |
 | `<filter-preset>`    | predefined filter set the grid can apply via UI |
 | `<filter-set-value-btn>` | quick value button consumed by `<closure-filter-bar>` |
 

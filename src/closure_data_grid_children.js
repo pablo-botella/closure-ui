@@ -22,7 +22,7 @@ trivial implementation and are always loaded as a set.
 | `<query-definition>` | dynamic-mode endpoint: `url`, default headers / params. With `name="single-row"`, the query that asks for one row |
 | `<query-param>`      | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`    | markup rendered when the grid has no rows |
-| `<on-fetch-error>`   | markup rendered on dynamic-mode fetch failure |
+| `<on-fetch-error>`   | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` |
 | `<filter-preset>`    | predefined filter set the grid can apply via UI |
 | `<filter-set-value-btn>` | quick value button consumed by `<closure-filter-bar>` |
 
