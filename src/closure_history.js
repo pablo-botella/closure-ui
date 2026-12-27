@@ -212,32 +212,57 @@ class ClosureHistory extends HTMLElement {
   // Compared by value: plain objects, arrays, Map, Set and Date. Anything
   // else that is not the very same value counts as different, so it is
   // written again instead of being lost
+  // Whether two kept values are the same state. When in doubt they are not:
+  // a write too many does no harm, a write left out loses what a piece
+  // handed over. So a comparison that throws says they are different.
   _same(a, b) {
-    if (a === b) return true;
+    try { return this._sameIn(a, b, new Map()); } catch (err) { return false; }
+  }
+
+  // `seen`: the pairs of objects already met, each object with the ones it
+  // was compared to
+  _sameIn(a, b, seen) {
     if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
-      return a !== a && b !== b; // NaN
+      return Object.is(a, b); // NaN is NaN, and +0 is not -0
     }
+    if (a === b) return true;
     const proto = Object.getPrototypeOf(a);
     if (proto !== Object.getPrototypeOf(b)) return false;
+    // A value that holds itself: a pair that is already being compared
+    // counts as the same, so the comparison comes to an end. (One that was
+    // compared before and found different ended the comparison there.)
+    let withA = seen.get(a);
+    if (withA && withA.has(b)) return true;
+    if (!withA) { withA = new Set(); seen.set(a, withA); }
+    withA.add(b);
     const self = this;
-    if (Array.isArray(a)) {
-      return a.length === b.length && a.every(function(v, i) { return self._same(v, b[i]); });
-    }
-    if (a instanceof Date) return a.getTime() === b.getTime();
+    if (a instanceof Date) return Object.is(a.getTime(), b.getTime());
+    // The order of the entries of a Map and of a Set is state too
     if (a instanceof Map) {
       if (a.size !== b.size) return false;
-      for (const [k, v] of a) { if (!b.has(k) || !this._same(v, b.get(k))) return false; }
+      const eb = b.entries();
+      for (const [k, v] of a) {
+        const other = eb.next().value;
+        if (!this._sameIn(k, other[0], seen) || !this._sameIn(v, other[1], seen)) return false;
+      }
       return true;
     }
     if (a instanceof Set) {
       if (a.size !== b.size) return false;
-      for (const v of a) { if (!b.has(v)) return false; }
+      const vb = b.values();
+      for (const v of a) { if (!this._sameIn(v, vb.next().value, seen)) return false; }
       return true;
     }
-    if (proto !== Object.prototype && proto !== null) return false;
+    // Arrays and plain objects: the same keys of their own, with the same
+    // values. An array also the same length: a hole is not a value, and an
+    // array may carry properties besides its items.
+    const isArray = Array.isArray(a);
+    if (isArray !== Array.isArray(b)) return false;
+    if (isArray) { if (a.length !== b.length) return false; }
+    else if (proto !== Object.prototype && proto !== null) return false;
     const keys = Object.keys(a);
     return keys.length === Object.keys(b).length && keys.every(function(k) {
-      return Object.prototype.hasOwnProperty.call(b, k) && self._same(a[k], b[k]);
+      return Object.prototype.hasOwnProperty.call(b, k) && self._sameIn(a[k], b[k], seen);
     });
   }
 

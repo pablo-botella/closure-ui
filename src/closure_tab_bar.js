@@ -108,12 +108,12 @@ class ClosureTabBar extends HTMLElement {
 
   connectedCallback() {
     if (this._initialized) {
-      // Reconnect: listen again to the show-source checkboxes dropped on
+      // Reconnect: listen again to the show-source checkboxes, dropped on
       // disconnect, and take the state they have now
-      (this._showSourceBindings || []).forEach(function(b) {
-        b.src.addEventListener('change', b.fn);
-        b.fn();
-      });
+      if (this._onSourceChange) {
+        document.addEventListener('change', this._onSourceChange, true);
+        this._takeShowSources();
+      }
       return;
     }
     this._initialized = true;
@@ -133,10 +133,8 @@ class ClosureTabBar extends HTMLElement {
   }
 
   disconnectedCallback() {
-    // the checkboxes live outside the bar: let go of them
-    (this._showSourceBindings || []).forEach(function(b) {
-      b.src.removeEventListener('change', b.fn);
-    });
+    // the checkboxes live outside the bar: stop listening to them
+    if (this._onSourceChange) document.removeEventListener('change', this._onSourceChange, true);
   }
 
   _build() {
@@ -176,22 +174,36 @@ class ClosureTabBar extends HTMLElement {
     return result;
   }
 
+  // A tab follows its show-source checkbox by the id, not by the element:
+  // the checkbox may come to the page after the bar, and be replaced by
+  // another one with the same id. So the bar listens on the document — in
+  // the capture phase, where a listener of the page that stops the event on
+  // its way up does not leave it blind — and attends the `change` of the
+  // element that has that id.
   _bindShowSources() {
     var self = this;
-    this._showSourceBindings = [];
+    this._onSourceChange = function(e) {
+      var src = e.target;
+      var id = src && src.id;
+      if (!id || document.getElementById(id) !== src) return;
+      self._getTabs().forEach(function(tab) {
+        if (tab.getAttribute('show-source') === id) self._applyShowSource(tab, src.checked);
+      });
+    };
+    // Apply initial state
+    this._takeShowSources();
+    // Kept, so disconnect can stop listening and a reconnect listen again.
+    // A bar built while out of the page starts listening when it comes back
+    if (this.isConnected) document.addEventListener('change', this._onSourceChange, true);
+  }
+
+  // The state the show-source checkboxes that are in the page have now
+  _takeShowSources() {
+    var self = this;
     this._getTabs().forEach(function(tab) {
       var srcId = tab.getAttribute('show-source');
-      if (!srcId) return;
-      var src = document.getElementById(srcId);
-      if (!src) return;
-      // Apply initial state
-      self._applyShowSource(tab, src.checked);
-      // Listen for changes — kept, so disconnect can stop listening and a
-      // reconnect listen again. A bar built while out of the page starts
-      // listening when it comes back
-      var fn = function() { self._applyShowSource(tab, src.checked); };
-      self._showSourceBindings.push({ src: src, fn: fn });
-      if (self.isConnected) src.addEventListener('change', fn);
+      var src = srcId ? document.getElementById(srcId) : null;
+      if (src) self._applyShowSource(tab, src.checked);
     });
   }
 

@@ -148,9 +148,11 @@ what happens next.
 `window.opener`.
 
 ### Lightbox
-`close-lightbox` (closes the open lightbox, or the targeted one — the target
-may be the lightbox or anything inside it; it closes through the component,
-so `lb-close` fires with `action: "server"`),
+`close-lightbox` (closes the targeted lightbox — the target may be the
+lightbox or anything inside it. With no target it closes the lightbox the
+response is processed in, when that one is open — the answer of a form in a
+dialog closes that dialog; otherwise, the first open one of the page. It
+closes through the component, so `lb-close` fires with `action: "server"`),
 `open-lightbox` (calls `.open()` on each target).
 
 ### Storage
@@ -325,7 +327,7 @@ var ClosureResponse = {
               return;
             }
           } else {
-            self._executeItem(child, type);
+            self._executeItem(child, type, closure);
           }
         } else if (closure && closure.dispatchTags) {
           /*<%% if:mockup %%>*/
@@ -381,7 +383,7 @@ var ClosureResponse = {
     }
   },
 
-  _executeItem: function(item, type) {
+  _executeItem: function(item, type, closure) {
     var targets = this._resolveTargets(item);
     var key = item.getAttribute('key') || '';
     var value = item.getAttribute('value') || '';
@@ -478,7 +480,19 @@ var ClosureResponse = {
 
     // --- Lightbox ---
     case 'close-lightbox':
-      var lb = targets.length ? targets[0] : document.querySelector('light-box dialog[open], closure-lightbox dialog[open]');
+      // No target: the lightbox the closure that processes this response is
+      // in, when that one is open — the answer of a form in a dialog closes
+      // that dialog, also with another one open before it in the page.
+      // Otherwise the first open one of the document: a response shown in a
+      // lightbox that is closed (the answer of a form in another dialog,
+      // sent there) closes the dialog the user is in.
+      var lb = targets.length ? targets[0] : null;
+      if (!lb) {
+        var own = closure && closure.closest ? closure.closest('light-box, closure-lightbox') : null;
+        var ownDlg = own ? (own._dlg || own.querySelector('dialog')) : null;
+        lb = ownDlg && ownDlg.open ? own
+          : document.querySelector('light-box dialog[open], closure-lightbox dialog[open]');
+      }
       // Close through the lightbox element, not its inner <dialog>: only the
       // component fires lb-close, which is what removes a one-shot lightbox.
       var lbHost = lb && lb.closest ? lb.closest('light-box, closure-lightbox') : null;

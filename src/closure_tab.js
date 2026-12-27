@@ -46,6 +46,12 @@ The parent bar listens to attribute changes (`hidden`, `disabled`,
 > hides every direct child except `<input type="hidden">` so the panel
 > still submits its hidden value while showing nothing.
 
+> **Note:** the checkbox of `show-source` is named by its id, and the tab
+> follows whatever checkbox has that id: one that comes to the page after
+> the bar, or a new one put in the place of the first. The tab takes the
+> state of the checkbox when the bar starts, and then at every `change` of
+> it: a checkbox that arrives later is followed from its first `change`.
+
 ---
 %%>*/
 

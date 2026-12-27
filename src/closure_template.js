@@ -198,7 +198,7 @@ Inner HTML rendered on failure. The one to render is chosen by its `type`:
 |---|---|
 | `type="404"` | that HTTP status, exactly |
 | `type="4xx"`, `type="5xx"` | any status from 400 to 499, or from 500 to 599, when no `type` names it exactly |
-| `type="no-response"` | a request with no response: the network failed, or the body could not be read |
+| `type="no-response"` | a request with no response: the network failed, the url cannot be parsed, or the body could not be read |
 
 One with no `type` is never chosen. When none is chosen for an HTTP error,
 the body of the response goes as it came to the destination of the failure
@@ -265,7 +265,8 @@ emitter is `<signal-event>`:
 > `{ html, ok, status, role }` — `bubbles: false`. (Named to avoid clashing with
 > the `<closure-response>` **element** the server sends, which is the opposite
 > direction.) It comes after every response, and also after a request that got
-> none — the network failed, or the body could not be read: then `ok` is
+> none — the network failed, the url cannot be parsed, or the body could
+> not be read: then `ok` is
 > `false`, `status` is `0` and `html` is the message of the error.
 
 > **Note — `delegate-response`.** The template does not interpret the
@@ -394,7 +395,8 @@ class ClosureTemplate extends HTMLElement {
       }
     }
 
-    // Build the submission form
+    // Build the submission form. Its fields are added with closureEl.append:
+    // one of them may be called `appendChild`, and shadow that member
     var form = document.createElement('form');
     form.method = method;
     form.action = url;
@@ -407,7 +409,7 @@ class ClosureTemplate extends HTMLElement {
         hidden.type = 'hidden';
         hidden.name = key;
         hidden.value = value;
-        form.appendChild(hidden);
+        closureEl.append(form, hidden);
       });
     } else if (sections.length === 0) {
       // Button-triggered with no template-sections: emit the merged
@@ -418,7 +420,7 @@ class ClosureTemplate extends HTMLElement {
           dHidden.type = 'hidden';
           dHidden.name = dsec ? dsec + '_' + dkey : dkey;
           dHidden.value = data[dsec][dkey];
-          form.appendChild(dHidden);
+          closureEl.append(form, dHidden);
         }
       }
     } else {
@@ -432,7 +434,7 @@ class ClosureTemplate extends HTMLElement {
       hidden.type = 'hidden';
       hidden.name = f.name;
       hidden.value = f.value;
-      form.appendChild(hidden);
+      closureEl.append(form, hidden);
     });
 
     // Send
@@ -448,11 +450,17 @@ class ClosureTemplate extends HTMLElement {
         // they replace the query the url already has, unless the
         // <template-url> says `preserve`; repeated names and the fragment
         // are kept.
-        var getUrl = new URL(fetchUrl, document.baseURI);
-        var getUrlEl = this._findUrlElement(role);
-        if (!(getUrlEl && getUrlEl.hasAttribute('preserve'))) getUrl.search = '';
-        new FormData(form).forEach(function(v, k) { getUrl.searchParams.append(k, v); });
-        fetchUrl = getUrl.href;
+        // A url that cannot be parsed is left as written: the request then
+        // fails, as one the network refuses (_handleNoResponse), instead of
+        // an exception out of here.
+        var getUrl = null;
+        try { getUrl = new URL(fetchUrl, document.baseURI); } catch (err) { getUrl = null; }
+        if (getUrl) {
+          var getUrlEl = this._findUrlElement(role);
+          if (!(getUrlEl && getUrlEl.hasAttribute('preserve'))) getUrl.search = '';
+          new FormData(form).forEach(function(v, k) { getUrl.searchParams.append(k, v); });
+          fetchUrl = getUrl.href;
+        }
       } else if (sendBehavior === 'fetch-json') {
         var jsonData = {};
         new FormData(form).forEach(function(v, k) {
@@ -494,7 +502,8 @@ class ClosureTemplate extends HTMLElement {
         self._inFlight = false;
         self._handleResponse(got.response, got.html, responseAttrs, role, editedSince());
       }, function(err) {
-        // No response: the network failed, or the body could not be read
+        // No response: the network failed, the url is not one, or the body
+        // could not be read
         self._inFlight = false;
         self._clearLoading(responseAttrs);
         self._handleNoResponse((err && err.message) || String(err), responseAttrs, role, editedSince());
@@ -655,7 +664,8 @@ class ClosureTemplate extends HTMLElement {
   _collectData(forms) {
     var data = {};
     forms.forEach(function(form) {
-      var section = form.getAttribute('section') || '';
+      // closureEl: a control of the form may be called `getAttribute`
+      var section = closureEl.attr(form, 'section') || '';
       if (!data[section]) data[section] = {};
       var target = data[section];
       new FormData(form).forEach(function(value, key) {
@@ -714,7 +724,7 @@ class ClosureTemplate extends HTMLElement {
               hidden.type = 'hidden';
               hidden.name = pfx + field;
               hidden.value = vals[vi];
-              form.appendChild(hidden);
+              closureEl.append(form, hidden);
             }
           }
         }
@@ -731,7 +741,7 @@ class ClosureTemplate extends HTMLElement {
         hidden.type = 'hidden';
         hidden.name = name;
         hidden.value = JSON.stringify(result);
-        form.appendChild(hidden);
+        closureEl.append(form, hidden);
       }
     });
   }

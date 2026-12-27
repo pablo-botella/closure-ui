@@ -41,6 +41,11 @@ control title and open/close declaratively.
 delay close), `"ok"` (alert/confirm OK), or any custom value passed to
 `close()` / declared on a footer button.
 
+`lb-close` is dispatched by the `close()` of the component, which is what
+all of the above go through. A dialog that the browser closes by itself — a
+`<form method="dialog">` in its content, a script that calls `close()` on
+the inner `<dialog>` — dispatches no `lb-close`.
+
 ## Subscribed closure tags
 
 `<lightbox-response-item>`:
@@ -51,7 +56,7 @@ delay close), `"ok"` (alert/confirm OK), or any custom value passed to
 | `title-html="x"`| replace title (HTML) |
 | `type="open"`   | show the dialog |
 | `type="close"`  | close, with `action` (default `"server"`) |
-| `type="delay"`  | auto-close after `ms` (action `"timeout"`). Closing the lightbox before then cancels it, and a new `delay` replaces the pending one |
+| `type="delay"`  | auto-close after `ms` (action `"timeout"`). Closing the lightbox before then cancels it, and so does new content — see *Behaviour* |
 
 ## Example
 
@@ -107,11 +112,29 @@ Consumed (with fallbacks):
 > **Note — a response that says to close.** The content that
 > `showResponse()` / `showError()` load may itself ask to close the
 > lightbox: a `<lightbox-response-item type="close">`, or a
-> `close-lightbox` directive. The dialog is then left closed: an open one
-> is closed (`lb-close`), a closed one is not opened. The method returns
+> `close-lightbox` directive that closes it. The dialog is then left
+> closed: an open one is closed (`lb-close`), a closed one is not opened.
+> A `close-lightbox` with no target closes this lightbox only when it is
+> open: shown in a closed one, it closes the first open one of the page
+> and this one is opened. The method returns
 > `true` all the same — the response was taken. It is what happens when a
 > form is saved inside the dialog, its answer goes to that same lightbox
 > (`response-lightbox-id`) and says to close it.
+
+> **Note — the automatic close belongs to the content that asked for it.**
+> A `delay` closes the lightbox while it shows the content that carried
+> it. New content written by the lightbox — `showResponse()`,
+> `showError()`, `setContent()`, `open()` with `content` — cancels the
+> `delay` that is pending before it is loaded; when the new content brings
+> a `delay` of its own, that one is the one that counts. `open()` with no
+> `content` leaves it. Closing the lightbox cancels it too, whoever closes
+> it: `close()`, or the browser by itself.
+
+> **Note — content shown as soon as the lightbox is made.** A lightbox
+> added to the page can be given its content at once, in the same script
+> that added it: `showResponse()`, `showError()` and `setContent()` start
+> it first, so the `<lightbox-response-item>` of that content — its title,
+> its `delay`, its `close` — are attended.
 
 ---
 %%>*/
@@ -189,6 +212,13 @@ class ClosureLightbox extends HTMLElement {
       e.preventDefault();
       self.close('cancel');
     });
+    // A close that did not come through close() — the browser's own: a
+    // <form method="dialog"> in the content, close() called on the dialog —
+    // ends the opening too: the automatic close that was pending is not for
+    // the next one. The event may come late (a browser may hold it until
+    // its next frame), so the same is looked at when the dialog is opened
+    // (_showDialog).
+    this._dlg.addEventListener('close', function() { self._dropStaleDelay(); });
 
     // Defer: move closure into body, build dialog, subscribe
     var init = function() { self._initDom(); };
@@ -200,8 +230,9 @@ class ClosureLightbox extends HTMLElement {
   }
 
   // Moves the closure into the body and attaches the dialog. Deferred on
-  // connect, but open()/showResponse()/showError() force it synchronously
-  // so showModal() never runs on a detached dialog.
+  // connect, but open() and whatever loads content (_beforeContent) force
+  // it synchronously, so showModal() never runs on a detached dialog and
+  // the content goes through the closure.
   _initDom() {
     // _dlg only exists after connectedCallback built it; the flag is set
     // last so a premature call doesn't poison the later deferred init
@@ -257,7 +288,7 @@ class ClosureLightbox extends HTMLElement {
     switch (type) {
     case 'open':
       this._initDom();
-      if (!this._dlg.open) this._dlg.showModal();
+      this._showDialog();
       break;
     case 'close':
       this.close(el.getAttribute('action') || 'server');
@@ -273,6 +304,8 @@ class ClosureLightbox extends HTMLElement {
           self._delayTimer = null;
           self.close('timeout');
         }, ms);
+        // armed for the opening that is on show, or for the next one
+        this._delayOpening = !!this._dlg.open;
       }
       break;
     }
@@ -283,6 +316,38 @@ class ClosureLightbox extends HTMLElement {
       clearTimeout(this._delayTimer);
       this._delayTimer = null;
     }
+    this._delayOpening = false;
+  }
+
+  // An automatic close that is still pending with the dialog closed, after
+  // an opening it belonged to (_delayOpening), is left over from that
+  // opening: close() cancels it, so the dialog was closed by the browser
+  // itself. It is not for the next opening.
+  _dropStaleDelay() {
+    if (this._delayTimer && this._delayOpening && !this._dlg.open) this._clearDelay();
+  }
+
+  // Opens the dialog, when it is not open. showModal() on an open dialog
+  // throws InvalidStateError: a double click on a button that opens it
+  // would crash the main thread.
+  _showDialog() {
+    if (this._dlg.open) return;
+    this._dropStaleDelay();
+    this._dlg.showModal();
+    // the automatic close that is pending is of this opening
+    if (this._delayTimer) this._delayOpening = true;
+  }
+
+  // Before the lightbox writes new content. It is started and listening to
+  // the <lightbox-response-item> of its closure: that subscription is put
+  // off when the lightbox starts, and content shown before it — in the
+  // script that made the lightbox — would lose its title, its delay or its
+  // close. And the automatic close that was pending belonged to the content
+  // that is leaving: the new one arms its own, if it brings one.
+  _beforeContent() {
+    this._initDom();
+    this._subscribeToClosure();
+    this._clearDelay();
   }
 
   open(opts) {
@@ -291,15 +356,15 @@ class ClosureLightbox extends HTMLElement {
     this._action = 'close';
     if (opts.title) this._titleEl.textContent = opts.title;
     if (opts.content) {
+      // the automatic close that was pending belonged to the content that
+      // is leaving, as in setContent()
+      this._clearDelay();
       if (this._closure) this._closure.innerHTML = opts.content;
       else this._body.innerHTML = opts.content;
     }
     if (opts.buttons) this._buildButtons(opts.buttons);
     else this._footer.style.display = 'none';
-    // Guard like showResponse()/showError(): showModal() on an already-open
-    // dialog throws InvalidStateError, so a double-click on a button that calls
-    // open() would otherwise crash the main thread.
-    if (!this._dlg.open) this._dlg.showModal();
+    this._showDialog();
   }
 
   close(action) {
@@ -340,7 +405,7 @@ class ClosureLightbox extends HTMLElement {
   // close and open again, or open for the first time, on a response that
   // said to close.
   _present(html) {
-    this._initDom();
+    this._beforeContent();
     var outer = this._closeAsked; // of a response this one is shown from
     this._closeAsked = false;
     this._presenting = (this._presenting || 0) + 1;
@@ -353,7 +418,7 @@ class ClosureLightbox extends HTMLElement {
       asked = this._closeAsked;
       this._closeAsked = outer;
     }
-    if (!asked && !this._dlg.open) this._dlg.showModal();
+    if (!asked) this._showDialog();
   }
 
   showError(html) {
@@ -370,6 +435,7 @@ class ClosureLightbox extends HTMLElement {
   }
 
   setContent(html) {
+    this._beforeContent();
     if (this._closure) this._closure.loadContent(html);
     else this._body.innerHTML = html;
   }

@@ -351,6 +351,8 @@ class ClosureDashboard extends HTMLElement {
 
   connectedCallback() {
     if (this._initialized) {
+      // Back in the page without having started: it starts now
+      if (this._startOwed) { this._startOwed = false; this._deferStart(); return; }
       // Reconnect: listen again to the signals dropped on disconnect
       (this._docListeners || []).forEach(function(l) { document.addEventListener(l.ev, l.fn); });
       return;
@@ -362,8 +364,19 @@ class ClosureDashboard extends HTMLElement {
       s.textContent = ClosureDashboard._style;
       document.head.appendChild(s);
     }
+    this._deferStart();
+  }
+
+  // The start is put off: to the end of the load of the page, or to the
+  // next frame. A dashboard that is out of the page by then does not start
+  // there — it would ask for its content with nowhere to show it — and
+  // starts when it comes back (connectedCallback).
+  _deferStart() {
     var self = this;
-    var init = function() { self._initDom(); };
+    var init = function() {
+      if (!self.isConnected) { self._startOwed = true; return; }
+      self._initDom();
+    };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {

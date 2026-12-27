@@ -122,6 +122,20 @@ of the form.
 *Save* posts `title=Tomato soup&op=save` to `/recipes/save`; *Delete* posts
 `title=Tomato soup&op=delete` to `/recipes/delete`.
 
+A `formaction` or a `formmethod` that is present and empty counts, as in a
+native submit: an empty `formaction` sends to the page itself, whatever the
+`action` of the form, and an empty `formmethod` sends by GET.
+
+A form whose method is `dialog` — its own `method`, or the `formmethod` of
+the button — is not a request: it closes the `<dialog>` it is in. The
+closure leaves it to the browser.
+
+What a captured form does not look at: `target` / `formtarget` — the answer
+always goes into the closure — and `enctype` / `formenctype` — the fields
+always travel URL-encoded. The validation of the browser comes before the
+`submit` event, so it is done as always, and a button with `formnovalidate`
+skips it by itself.
+
 ### The button of a `<form closure>` sent through a template
 
 That holds for a **captured** form. A `<form closure>` in a closure that has
@@ -190,6 +204,10 @@ myClosure.addEventListener('closure-fetch-error', (e) => {
 > rejected). An HTTP error *response* (4xx/5xx) that carries a body — e.g.
 > server-rendered validation HTML — is still rendered into the closure as
 > before; that path is unchanged.
+
+> **Note:** an `action`, a `formaction` or an `href` that cannot be parsed
+> as a url is a request that fails: `closure-fetch-error` is dispatched, as
+> for one the network refuses.
 
 ## Inner declarative elements
 
@@ -364,13 +382,15 @@ class TargetClosure extends HTMLElement {
 
     // Capture inner form submits
     this.addEventListener('submit', e => {
-      if (e.target.closest('target-closure') !== this) return;
+      // What is asked of the form goes through closureEl: a control of it
+      // may be called `closest`, `getAttribute`… and shadow that member
       var form = e.target;
+      if (closureEl.closest(form, 'target-closure') !== this) return;
 
       // Only forms that opt in with the `closure` attribute are routed
       // to a template; `closure="name"` must match this closure's name
-      var closureName = form.getAttribute('closure');
-      var bound = form.hasAttribute('closure') &&
+      var closureName = closureEl.attr(form, 'closure');
+      var bound = closureEl.has(form, 'closure') &&
         (closureName === '' || closureName === (this.getAttribute('name') || ''));
       if (bound) {
         var template = this._findTemplate('');
@@ -384,23 +404,39 @@ class TargetClosure extends HTMLElement {
       // Not closure-bound (or no template): check capture-inner-content
       var mode = this.getAttribute('capture-inner-content') || 'none';
       if (mode === 'forms' || mode === 'all' ||
-          (mode === 'targeted' && form.hasAttribute('response-lightbox'))) {
-        e.preventDefault();
+          (mode === 'targeted' && closureEl.has(form, 'response-lightbox'))) {
         // The attributes, not form.action / form.method: a control of the
         // form called `action` or `method` shadows the property. Resolved
         // as the properties are: the action against the base of the page
-        // (none: the page itself), the method `get` unless it says `post`
-        // (or `dialog`). The button that sent the form comes first, as in
-        // a native submit: its `formaction` / `formmethod` win.
+        // (none: the page itself), the method `get` unless it says `post`.
+        // The button that sent the form comes first, as in a native submit:
+        // its `formaction` / `formmethod` win, also present and empty — an
+        // empty `formaction` is the page itself, an empty `formmethod` GET.
         var sub = e.submitter;
-        var actionAttr = (sub && sub.getAttribute('formaction')) || form.getAttribute('action');
-        var methodAttr = ((sub && sub.getAttribute('formmethod')) || form.getAttribute('method') || '').toLowerCase();
-        this._fetchAndReplace(actionAttr ? new URL(actionAttr, document.baseURI).href : window.location.href, {
-          method: methodAttr === 'post' || methodAttr === 'dialog' ? methodAttr : 'get',
-          // e.submitter: the button that sent the form goes as a field, as
-          // in a native submit (a form with Save and Delete says which)
-          body: new URLSearchParams(new FormData(form, e.submitter || undefined)),
-          preserveQuery: form.hasAttribute('preserve')
+        var actionAttr = sub && sub.hasAttribute('formaction')
+          ? sub.getAttribute('formaction') : closureEl.attr(form, 'action');
+        var methodAttr = String((sub && sub.hasAttribute('formmethod')
+          ? sub.getAttribute('formmethod') : closureEl.attr(form, 'method')) || '').toLowerCase();
+        // method="dialog" is no request: it closes the <dialog> the form is
+        // in. It is left to the browser.
+        if (methodAttr === 'dialog') return;
+        e.preventDefault();
+        // The button that sent the form goes as a field, as in a native
+        // submit (a form with Save and Delete says which). A listener may
+        // have taken it out of the form since: the form goes without it.
+        var sent;
+        try { sent = new FormData(form, sub || undefined); }
+        catch (err) { sent = new FormData(form); }
+        // An action that cannot be parsed is left as written: the request
+        // then fails, as one the network refuses (closure-fetch-error)
+        var url = window.location.href;
+        if (actionAttr) {
+          try { url = new URL(actionAttr, document.baseURI).href; } catch (err) { url = actionAttr; }
+        }
+        this._fetchAndReplace(url, {
+          method: methodAttr === 'post' ? 'post' : 'get',
+          body: new URLSearchParams(sent),
+          preserveQuery: closureEl.has(form, 'preserve')
         });
       }
     });
@@ -516,13 +552,15 @@ class TargetClosure extends HTMLElement {
     var result = [];
 
     var name = this.getAttribute('name');
+    // closureEl: a control of a form may be called `closest` or
+    // `getAttribute`, and shadow that member of the form
     this.querySelectorAll('form[closure]').forEach(function(f) {
-      var inner = f.closest('target-closure');
+      var inner = closureEl.closest(f, 'target-closure');
       if (behavior === 'combine-sections' && inner !== self) return;
       // A form that names another closure is that closure's, not ours: the
       // submit handler says the same. combine-children takes the forms of
       // the closures inside too, so there the name of its own closure counts.
-      var named = f.getAttribute('closure');
+      var named = closureEl.attr(f, 'closure');
       if (named && named !== (name || '') && named !== (inner.getAttribute('name') || '')) return;
       result.push(f);
     });
@@ -666,11 +704,12 @@ class TargetClosure extends HTMLElement {
     var self = this;
     var forms = this.querySelectorAll('form[closure]');
     forms.forEach(function(form) {
-      if (form.closest('target-closure') !== self) return;
-      var formSection = form.getAttribute('section') || '';
+      // closureEl: a control of the form may shadow these members
+      if (closureEl.closest(form, 'target-closure') !== self) return;
+      var formSection = closureEl.attr(form, 'section') || '';
       if (section !== '*' && formSection !== section) return;
 
-      var fields = form.querySelectorAll('closure-form-field');
+      var fields = closureEl.all(form, 'closure-form-field');
       for (var i = 0; i < fields.length; i++) {
         fields[i].classList.add('cfr-ro');
         var inputs = fields[i].querySelectorAll('input, select, textarea');

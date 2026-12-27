@@ -297,8 +297,8 @@ shows the answer in a lightbox. *Ctrl+E* posts `from=list` and `id` to
 | Attribute | Description |
 |---|---|
 | `key="a,b"` | the keys that run it, separated by commas — see *Writing a key* below |
-| `mode="x"` | what it does: `navigate` (default), `dialog`, `refresh` or `event` |
-| `url="x"` | where `navigate`, `dialog` and `refresh` post |
+| `mode="x"` | what it does: `navigate` (default), `dialog`, `refresh` or `event`. Any other value does nothing, and says so in the console (`console.warn`) |
+| `url="x"` | where `navigate`, `dialog` and `refresh` post. Without it they post to the page itself |
 | `bind="a,b"` | fields of the selected row to send, each under its own name. A field the row lacks is not sent |
 | `data-*` | fixed fields to send, the `data-` prefix stripped. They go before the fields of `bind` |
 | `event="x"` | with `mode="event"`: the name of the event (default `row-action`) |
@@ -323,6 +323,10 @@ stands for a double click on a row, which selects that row first.
 > so one on `PageDown` or on an arrow takes that key away from the
 > navigation. With the focus in a field of a row no `<grid-key>` runs — see
 > *Selection vs focus*.
+
+> **Note — one press, one action.** A key kept down runs its `<grid-key>`
+> once. Its repeats are still the shortcut's — they do not move the rows —
+> and do nothing more: release the key and press it again to run it again.
 
 > **Note:** with no row selected there are no fields for `bind` to read: only
 > the `data-*` are sent, and `mode="event"` carries an empty `row`. In a grid
@@ -509,9 +513,9 @@ before it is copied: a card can then hold any component — a
 itself in its card, with the values of its row. A component is bound before
 it builds itself, so it receives the value where it will read it: a
 `<closure-select>` gets the `<option>` of that value chosen, a
-`<fingerprint-hands>` its `value` attribute, a `<closure-checkbox-tree>`,
-a `<closure-checkbox-group>` and a `<credential-pwd>` their value — kept
-until they build themselves, never written as content — and any other
+`<closure-checkbox-tree>`, a `<closure-checkbox-group>`, a
+`<credential-pwd>` and a `<fingerprint-hands>` their value — kept until
+they build themselves, never written as content — and any other
 component the value as its content, which is what a display component
 such as `<status-kv>` reads. A card of plain markup, with no components, can also
 be written directly inside `<grid-card>`.
@@ -2954,6 +2958,10 @@ class ClosureDataGrid extends HTMLElement {
         for (const keyDef of gk.keys) {
           if (this._matchKey(e, keyDef)) {
             e.preventDefault();
+            // One press, one action. The repeats of a key kept down are
+            // still the shortcut's — they do not fall through to the keys
+            // that move the rows — and run nothing more.
+            if (e.repeat) return;
             if (gk.action === 'deselect') {
               rows.forEach(r => r.classList.remove('focused'));
               this._selectedIdx = -1;
@@ -3141,6 +3149,10 @@ class ClosureDataGrid extends HTMLElement {
         }
         break;
       }
+      default:
+        // a mode nobody knows: say so, instead of a key or a button that
+        // does nothing without a word
+        console.warn('closure-data-grid: unknown mode "' + mode + '"');
     }
   }
 

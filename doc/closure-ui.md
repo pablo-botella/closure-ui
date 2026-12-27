@@ -1415,9 +1415,11 @@ what happens next.
 `window.opener`.
 
 ### Lightbox
-`close-lightbox` (closes the open lightbox, or the targeted one — the target
-may be the lightbox or anything inside it; it closes through the component,
-so `lb-close` fires with `action: "server"`),
+`close-lightbox` (closes the targeted lightbox — the target may be the
+lightbox or anything inside it. With no target it closes the lightbox the
+response is processed in, when that one is open — the answer of a form in a
+dialog closes that dialog; otherwise, the first open one of the page. It
+closes through the component, so `lb-close` fires with `action: "server"`),
 `open-lightbox` (calls `.open()` on each target).
 
 ### Storage
@@ -1656,6 +1658,20 @@ of the form.
 *Save* posts `title=Tomato soup&op=save` to `/recipes/save`; *Delete* posts
 `title=Tomato soup&op=delete` to `/recipes/delete`.
 
+A `formaction` or a `formmethod` that is present and empty counts, as in a
+native submit: an empty `formaction` sends to the page itself, whatever the
+`action` of the form, and an empty `formmethod` sends by GET.
+
+A form whose method is `dialog` — its own `method`, or the `formmethod` of
+the button — is not a request: it closes the `<dialog>` it is in. The
+closure leaves it to the browser.
+
+What a captured form does not look at: `target` / `formtarget` — the answer
+always goes into the closure — and `enctype` / `formenctype` — the fields
+always travel URL-encoded. The validation of the browser comes before the
+`submit` event, so it is done as always, and a button with `formnovalidate`
+skips it by itself.
+
 ### The button of a `<form closure>` sent through a template
 
 That holds for a **captured** form. A `<form closure>` in a closure that has
@@ -1724,6 +1740,10 @@ myClosure.addEventListener('closure-fetch-error', (e) => {
 > rejected). An HTTP error *response* (4xx/5xx) that carries a body — e.g.
 > server-rendered validation HTML — is still rendered into the closure as
 > before; that path is unchanged.
+
+> **Note:** an `action`, a `formaction` or an `href` that cannot be parsed
+> as a url is a request that fails: `closure-fetch-error` is dispatched, as
+> for one the network refuses.
 
 ## Inner declarative elements
 
@@ -2054,7 +2074,7 @@ Inner HTML rendered on failure. The one to render is chosen by its `type`:
 |---|---|
 | `type="404"` | that HTTP status, exactly |
 | `type="4xx"`, `type="5xx"` | any status from 400 to 499, or from 500 to 599, when no `type` names it exactly |
-| `type="no-response"` | a request with no response: the network failed, or the body could not be read |
+| `type="no-response"` | a request with no response: the network failed, the url cannot be parsed, or the body could not be read |
 
 One with no `type` is never chosen. When none is chosen for an HTTP error,
 the body of the response goes as it came to the destination of the failure
@@ -2121,7 +2141,8 @@ emitter is `<signal-event>`:
 > `{ html, ok, status, role }` — `bubbles: false`. (Named to avoid clashing with
 > the `<closure-response>` **element** the server sends, which is the opposite
 > direction.) It comes after every response, and also after a request that got
-> none — the network failed, or the body could not be read: then `ok` is
+> none — the network failed, the url cannot be parsed, or the body could
+> not be read: then `ok` is
 > `false`, `status` is `0` and `html` is the message of the error.
 
 > **Note — `delegate-response`.** The template does not interpret the
@@ -2421,6 +2442,11 @@ Consumed (with fallbacks):
 > `<target-closure>` entirely — useful for "free" actions like signing
 > out from inside a dropdown.
 
+> **Note:** an item of a menu that is `disabled` or `readonly` does
+> nothing, also when it is pressed by program (`click()`, a
+> `trigger-click` directive): the user cannot open that menu, and a
+> script does not act through it either.
+
 ---
 
 # `<closure-select>`
@@ -2577,6 +2603,11 @@ control title and open/close declaratively.
 delay close), `"ok"` (alert/confirm OK), or any custom value passed to
 `close()` / declared on a footer button.
 
+`lb-close` is dispatched by the `close()` of the component, which is what
+all of the above go through. A dialog that the browser closes by itself — a
+`<form method="dialog">` in its content, a script that calls `close()` on
+the inner `<dialog>` — dispatches no `lb-close`.
+
 ## Subscribed closure tags
 
 `<lightbox-response-item>`:
@@ -2587,7 +2618,7 @@ delay close), `"ok"` (alert/confirm OK), or any custom value passed to
 | `title-html="x"`| replace title (HTML) |
 | `type="open"`   | show the dialog |
 | `type="close"`  | close, with `action` (default `"server"`) |
-| `type="delay"`  | auto-close after `ms` (action `"timeout"`). Closing the lightbox before then cancels it, and a new `delay` replaces the pending one |
+| `type="delay"`  | auto-close after `ms` (action `"timeout"`). Closing the lightbox before then cancels it, and so does new content — see *Behaviour* |
 
 ## Example
 
@@ -2643,11 +2674,29 @@ Consumed (with fallbacks):
 > **Note — a response that says to close.** The content that
 > `showResponse()` / `showError()` load may itself ask to close the
 > lightbox: a `<lightbox-response-item type="close">`, or a
-> `close-lightbox` directive. The dialog is then left closed: an open one
-> is closed (`lb-close`), a closed one is not opened. The method returns
+> `close-lightbox` directive that closes it. The dialog is then left
+> closed: an open one is closed (`lb-close`), a closed one is not opened.
+> A `close-lightbox` with no target closes this lightbox only when it is
+> open: shown in a closed one, it closes the first open one of the page
+> and this one is opened. The method returns
 > `true` all the same — the response was taken. It is what happens when a
 > form is saved inside the dialog, its answer goes to that same lightbox
 > (`response-lightbox-id`) and says to close it.
+
+> **Note — the automatic close belongs to the content that asked for it.**
+> A `delay` closes the lightbox while it shows the content that carried
+> it. New content written by the lightbox — `showResponse()`,
+> `showError()`, `setContent()`, `open()` with `content` — cancels the
+> `delay` that is pending before it is loaded; when the new content brings
+> a `delay` of its own, that one is the one that counts. `open()` with no
+> `content` leaves it. Closing the lightbox cancels it too, whoever closes
+> it: `close()`, or the browser by itself.
+
+> **Note — content shown as soon as the lightbox is made.** A lightbox
+> added to the page can be given its content at once, in the same script
+> that added it: `showResponse()`, `showError()` and `setContent()` start
+> it first, so the `<lightbox-response-item>` of that content — its title,
+> its `delay`, its `close` — are attended.
 
 ---
 
@@ -3803,8 +3852,8 @@ shows the answer in a lightbox. *Ctrl+E* posts `from=list` and `id` to
 | Attribute | Description |
 |---|---|
 | `key="a,b"` | the keys that run it, separated by commas — see *Writing a key* below |
-| `mode="x"` | what it does: `navigate` (default), `dialog`, `refresh` or `event` |
-| `url="x"` | where `navigate`, `dialog` and `refresh` post |
+| `mode="x"` | what it does: `navigate` (default), `dialog`, `refresh` or `event`. Any other value does nothing, and says so in the console (`console.warn`) |
+| `url="x"` | where `navigate`, `dialog` and `refresh` post. Without it they post to the page itself |
 | `bind="a,b"` | fields of the selected row to send, each under its own name. A field the row lacks is not sent |
 | `data-*` | fixed fields to send, the `data-` prefix stripped. They go before the fields of `bind` |
 | `event="x"` | with `mode="event"`: the name of the event (default `row-action`) |
@@ -3829,6 +3878,10 @@ stands for a double click on a row, which selects that row first.
 > so one on `PageDown` or on an arrow takes that key away from the
 > navigation. With the focus in a field of a row no `<grid-key>` runs — see
 > *Selection vs focus*.
+
+> **Note — one press, one action.** A key kept down runs its `<grid-key>`
+> once. Its repeats are still the shortcut's — they do not move the rows —
+> and do nothing more: release the key and press it again to run it again.
 
 > **Note:** with no row selected there are no fields for `bind` to read: only
 > the `data-*` are sent, and `mode="event"` carries an empty `row`. In a grid
@@ -4015,9 +4068,9 @@ before it is copied: a card can then hold any component — a
 itself in its card, with the values of its row. A component is bound before
 it builds itself, so it receives the value where it will read it: a
 `<closure-select>` gets the `<option>` of that value chosen, a
-`<fingerprint-hands>` its `value` attribute, a `<closure-checkbox-tree>`,
-a `<closure-checkbox-group>` and a `<credential-pwd>` their value — kept
-until they build themselves, never written as content — and any other
+`<closure-checkbox-tree>`, a `<closure-checkbox-group>`, a
+`<credential-pwd>` and a `<fingerprint-hands>` their value — kept until
+they build themselves, never written as content — and any other
 component the value as its content, which is what a display component
 such as `<status-kv>` reads. A card of plain markup, with no components, can also
 be written directly inside `<grid-card>`.
@@ -5040,6 +5093,12 @@ The parent bar listens to attribute changes (`hidden`, `disabled`,
 > **Note:** `toggled-off` (the attribute set when the toggle is off)
 > hides every direct child except `<input type="hidden">` so the panel
 > still submits its hidden value while showing nothing.
+
+> **Note:** the checkbox of `show-source` is named by its id, and the tab
+> follows whatever checkbox has that id: one that comes to the page after
+> the bar, or a new one put in the place of the first. The tab takes the
+> state of the checkbox when the bar starts, and then at every `change` of
+> it: a checkbox that arrives later is followed from its first `change`.
 
 ---
 

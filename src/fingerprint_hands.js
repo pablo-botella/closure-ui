@@ -144,12 +144,23 @@ class FingerprintHands extends HTMLElement {
     }
     this._initialized = true;
     if (!this.hasAttribute('tabindex')) this.setAttribute('tabindex', '0');
+    // A value given before the element was upgraded (a row bound in the
+    // copy of a card, a value set by program) is an own property that hides
+    // the accessor: it is taken out here, and applied below
+    var early = null;
+    if (Object.prototype.hasOwnProperty.call(this, 'value')) {
+      early = this.value;
+      delete this.value;
+    }
     if (this.hasAttribute('value')) this.value = this.getAttribute('value');
     // The fingers it is loaded with: what a reset of the form, or an empty
     // value, takes it back to
     var self = this;
     this._loaded = {};
     FingerprintHands._fingers.forEach(function(f) { self._loaded[f] = self.getAttribute(f); });
+    // The early value comes after: it is not what the hands were loaded
+    // with. An empty one changes nothing.
+    if (early !== null && early !== undefined && early !== '') this.value = String(early);
     this._render();
     this._updateFormValue();
     this._bindKeyboard();

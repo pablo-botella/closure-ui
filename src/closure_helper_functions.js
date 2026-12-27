@@ -176,6 +176,19 @@ theirs without being asked — the row that holds the list.
 var closureBundleLoading = true;
 queueMicrotask(function() { closureBundleLoading = false; });
 
+// A control of a form shadows the members of the form that carry its name:
+// with <input name="getAttribute"> inside, form.getAttribute is that input,
+// and so with closest, hasAttribute, appendChild… What is asked of a form —
+// one of the page, or the hidden one a submit is built in, whose fields are
+// named by the page — goes through the prototypes, which no control shadows.
+var closureEl = {
+  attr:    function(el, name) { return Element.prototype.getAttribute.call(el, name); },
+  has:     function(el, name) { return Element.prototype.hasAttribute.call(el, name); },
+  closest: function(el, sel)  { return Element.prototype.closest.call(el, sel); },
+  all:     function(el, sel)  { return Element.prototype.querySelectorAll.call(el, sel); },
+  append:  function(el, node) { return Node.prototype.appendChild.call(el, node); },
+};
+
 function closureFreeSubmit(el, url, defaultMethod, opts) {
   opts = opts || {};
   var method = defaultMethod || 'post';
@@ -200,7 +213,7 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
     hidden.type = 'hidden';
     hidden.name = name;
     hidden.value = value;
-    form.appendChild(hidden);
+    closureEl.append(form, hidden); // a field may be called `appendChild`
   };
 
   // `preserve`: a native GET submit REPLACES the url's query string — fold
@@ -400,14 +413,13 @@ function closureBindWrite(el, val) {
     });
     return;
   }
-  if (tag === 'FINGERPRINT-HANDS') {
-    el.setAttribute('value', val);
-    return;
-  }
-  if (tag === 'CLOSURE-CHECKBOX-TREE' || tag === 'CLOSURE-CHECKBOX-GROUP' || tag === 'CREDENTIAL-PWD') {
+  if (tag === 'CLOSURE-CHECKBOX-TREE' || tag === 'CLOSURE-CHECKBOX-GROUP' || tag === 'CREDENTIAL-PWD' ||
+      tag === 'FINGERPRINT-HANDS') {
     // Never as text: the tree would lose its items, the group its trees,
     // and the password would be there to read. The value is left as a
-    // property of the element, which takes it when it builds itself
+    // property of the element, which takes it when it builds itself — and
+    // not as its `value` attribute: for the hands that is what they are
+    // loaded with, which a row is not
     el.value = val;
     return;
   }

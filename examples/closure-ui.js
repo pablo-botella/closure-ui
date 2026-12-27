@@ -8,6 +8,19 @@
 var closureBundleLoading = true;
 queueMicrotask(function() { closureBundleLoading = false; });
 
+// A control of a form shadows the members of the form that carry its name:
+// with <input name="getAttribute"> inside, form.getAttribute is that input,
+// and so with closest, hasAttribute, appendChild… What is asked of a form —
+// one of the page, or the hidden one a submit is built in, whose fields are
+// named by the page — goes through the prototypes, which no control shadows.
+var closureEl = {
+  attr:    function(el, name) { return Element.prototype.getAttribute.call(el, name); },
+  has:     function(el, name) { return Element.prototype.hasAttribute.call(el, name); },
+  closest: function(el, sel)  { return Element.prototype.closest.call(el, sel); },
+  all:     function(el, sel)  { return Element.prototype.querySelectorAll.call(el, sel); },
+  append:  function(el, node) { return Node.prototype.appendChild.call(el, node); },
+};
+
 function closureFreeSubmit(el, url, defaultMethod, opts) {
   opts = opts || {};
   var method = defaultMethod || 'post';
@@ -32,7 +45,7 @@ function closureFreeSubmit(el, url, defaultMethod, opts) {
     hidden.type = 'hidden';
     hidden.name = name;
     hidden.value = value;
-    form.appendChild(hidden);
+    closureEl.append(form, hidden); // a field may be called `appendChild`
   };
 
   // `preserve`: a native GET submit REPLACES the url's query string — fold
@@ -232,14 +245,13 @@ function closureBindWrite(el, val) {
     });
     return;
   }
-  if (tag === 'FINGERPRINT-HANDS') {
-    el.setAttribute('value', val);
-    return;
-  }
-  if (tag === 'CLOSURE-CHECKBOX-TREE' || tag === 'CLOSURE-CHECKBOX-GROUP' || tag === 'CREDENTIAL-PWD') {
+  if (tag === 'CLOSURE-CHECKBOX-TREE' || tag === 'CLOSURE-CHECKBOX-GROUP' || tag === 'CREDENTIAL-PWD' ||
+      tag === 'FINGERPRINT-HANDS') {
     // Never as text: the tree would lose its items, the group its trees,
     // and the password would be there to read. The value is left as a
-    // property of the element, which takes it when it builds itself
+    // property of the element, which takes it when it builds itself — and
+    // not as its `value` attribute: for the hands that is what they are
+    // loaded with, which a row is not
     el.value = val;
     return;
   }
@@ -552,32 +564,57 @@ class ClosureHistory extends HTMLElement {
   // Compared by value: plain objects, arrays, Map, Set and Date. Anything
   // else that is not the very same value counts as different, so it is
   // written again instead of being lost
+  // Whether two kept values are the same state. When in doubt they are not:
+  // a write too many does no harm, a write left out loses what a piece
+  // handed over. So a comparison that throws says they are different.
   _same(a, b) {
-    if (a === b) return true;
+    try { return this._sameIn(a, b, new Map()); } catch (err) { return false; }
+  }
+
+  // `seen`: the pairs of objects already met, each object with the ones it
+  // was compared to
+  _sameIn(a, b, seen) {
     if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
-      return a !== a && b !== b; // NaN
+      return Object.is(a, b); // NaN is NaN, and +0 is not -0
     }
+    if (a === b) return true;
     const proto = Object.getPrototypeOf(a);
     if (proto !== Object.getPrototypeOf(b)) return false;
+    // A value that holds itself: a pair that is already being compared
+    // counts as the same, so the comparison comes to an end. (One that was
+    // compared before and found different ended the comparison there.)
+    let withA = seen.get(a);
+    if (withA && withA.has(b)) return true;
+    if (!withA) { withA = new Set(); seen.set(a, withA); }
+    withA.add(b);
     const self = this;
-    if (Array.isArray(a)) {
-      return a.length === b.length && a.every(function(v, i) { return self._same(v, b[i]); });
-    }
-    if (a instanceof Date) return a.getTime() === b.getTime();
+    if (a instanceof Date) return Object.is(a.getTime(), b.getTime());
+    // The order of the entries of a Map and of a Set is state too
     if (a instanceof Map) {
       if (a.size !== b.size) return false;
-      for (const [k, v] of a) { if (!b.has(k) || !this._same(v, b.get(k))) return false; }
+      const eb = b.entries();
+      for (const [k, v] of a) {
+        const other = eb.next().value;
+        if (!this._sameIn(k, other[0], seen) || !this._sameIn(v, other[1], seen)) return false;
+      }
       return true;
     }
     if (a instanceof Set) {
       if (a.size !== b.size) return false;
-      for (const v of a) { if (!b.has(v)) return false; }
+      const vb = b.values();
+      for (const v of a) { if (!this._sameIn(v, vb.next().value, seen)) return false; }
       return true;
     }
-    if (proto !== Object.prototype && proto !== null) return false;
+    // Arrays and plain objects: the same keys of their own, with the same
+    // values. An array also the same length: a hole is not a value, and an
+    // array may carry properties besides its items.
+    const isArray = Array.isArray(a);
+    if (isArray !== Array.isArray(b)) return false;
+    if (isArray) { if (a.length !== b.length) return false; }
+    else if (proto !== Object.prototype && proto !== null) return false;
     const keys = Object.keys(a);
     return keys.length === Object.keys(b).length && keys.every(function(k) {
-      return Object.prototype.hasOwnProperty.call(b, k) && self._same(a[k], b[k]);
+      return Object.prototype.hasOwnProperty.call(b, k) && self._sameIn(a[k], b[k], seen);
     });
   }
 
@@ -1732,7 +1769,7 @@ var ClosureResponse = {
               return;
             }
           } else {
-            self._executeItem(child, type);
+            self._executeItem(child, type, closure);
           }
         } else if (closure && closure.dispatchTags) {
           
@@ -1786,7 +1823,7 @@ var ClosureResponse = {
     }
   },
 
-  _executeItem: function(item, type) {
+  _executeItem: function(item, type, closure) {
     var targets = this._resolveTargets(item);
     var key = item.getAttribute('key') || '';
     var value = item.getAttribute('value') || '';
@@ -1883,7 +1920,19 @@ var ClosureResponse = {
 
     // --- Lightbox ---
     case 'close-lightbox':
-      var lb = targets.length ? targets[0] : document.querySelector('light-box dialog[open], closure-lightbox dialog[open]');
+      // No target: the lightbox the closure that processes this response is
+      // in, when that one is open — the answer of a form in a dialog closes
+      // that dialog, also with another one open before it in the page.
+      // Otherwise the first open one of the document: a response shown in a
+      // lightbox that is closed (the answer of a form in another dialog,
+      // sent there) closes the dialog the user is in.
+      var lb = targets.length ? targets[0] : null;
+      if (!lb) {
+        var own = closure && closure.closest ? closure.closest('light-box, closure-lightbox') : null;
+        var ownDlg = own ? (own._dlg || own.querySelector('dialog')) : null;
+        lb = ownDlg && ownDlg.open ? own
+          : document.querySelector('light-box dialog[open], closure-lightbox dialog[open]');
+      }
       // Close through the lightbox element, not its inner <dialog>: only the
       // component fires lb-close, which is what removes a one-shot lightbox.
       var lbHost = lb && lb.closest ? lb.closest('light-box, closure-lightbox') : null;
@@ -2125,13 +2174,15 @@ class TargetClosure extends HTMLElement {
 
     // Capture inner form submits
     this.addEventListener('submit', e => {
-      if (e.target.closest('target-closure') !== this) return;
+      // What is asked of the form goes through closureEl: a control of it
+      // may be called `closest`, `getAttribute`… and shadow that member
       var form = e.target;
+      if (closureEl.closest(form, 'target-closure') !== this) return;
 
       // Only forms that opt in with the `closure` attribute are routed
       // to a template; `closure="name"` must match this closure's name
-      var closureName = form.getAttribute('closure');
-      var bound = form.hasAttribute('closure') &&
+      var closureName = closureEl.attr(form, 'closure');
+      var bound = closureEl.has(form, 'closure') &&
         (closureName === '' || closureName === (this.getAttribute('name') || ''));
       if (bound) {
         var template = this._findTemplate('');
@@ -2145,23 +2196,39 @@ class TargetClosure extends HTMLElement {
       // Not closure-bound (or no template): check capture-inner-content
       var mode = this.getAttribute('capture-inner-content') || 'none';
       if (mode === 'forms' || mode === 'all' ||
-          (mode === 'targeted' && form.hasAttribute('response-lightbox'))) {
-        e.preventDefault();
+          (mode === 'targeted' && closureEl.has(form, 'response-lightbox'))) {
         // The attributes, not form.action / form.method: a control of the
         // form called `action` or `method` shadows the property. Resolved
         // as the properties are: the action against the base of the page
-        // (none: the page itself), the method `get` unless it says `post`
-        // (or `dialog`). The button that sent the form comes first, as in
-        // a native submit: its `formaction` / `formmethod` win.
+        // (none: the page itself), the method `get` unless it says `post`.
+        // The button that sent the form comes first, as in a native submit:
+        // its `formaction` / `formmethod` win, also present and empty — an
+        // empty `formaction` is the page itself, an empty `formmethod` GET.
         var sub = e.submitter;
-        var actionAttr = (sub && sub.getAttribute('formaction')) || form.getAttribute('action');
-        var methodAttr = ((sub && sub.getAttribute('formmethod')) || form.getAttribute('method') || '').toLowerCase();
-        this._fetchAndReplace(actionAttr ? new URL(actionAttr, document.baseURI).href : window.location.href, {
-          method: methodAttr === 'post' || methodAttr === 'dialog' ? methodAttr : 'get',
-          // e.submitter: the button that sent the form goes as a field, as
-          // in a native submit (a form with Save and Delete says which)
-          body: new URLSearchParams(new FormData(form, e.submitter || undefined)),
-          preserveQuery: form.hasAttribute('preserve')
+        var actionAttr = sub && sub.hasAttribute('formaction')
+          ? sub.getAttribute('formaction') : closureEl.attr(form, 'action');
+        var methodAttr = String((sub && sub.hasAttribute('formmethod')
+          ? sub.getAttribute('formmethod') : closureEl.attr(form, 'method')) || '').toLowerCase();
+        // method="dialog" is no request: it closes the <dialog> the form is
+        // in. It is left to the browser.
+        if (methodAttr === 'dialog') return;
+        e.preventDefault();
+        // The button that sent the form goes as a field, as in a native
+        // submit (a form with Save and Delete says which). A listener may
+        // have taken it out of the form since: the form goes without it.
+        var sent;
+        try { sent = new FormData(form, sub || undefined); }
+        catch (err) { sent = new FormData(form); }
+        // An action that cannot be parsed is left as written: the request
+        // then fails, as one the network refuses (closure-fetch-error)
+        var url = window.location.href;
+        if (actionAttr) {
+          try { url = new URL(actionAttr, document.baseURI).href; } catch (err) { url = actionAttr; }
+        }
+        this._fetchAndReplace(url, {
+          method: methodAttr === 'post' ? 'post' : 'get',
+          body: new URLSearchParams(sent),
+          preserveQuery: closureEl.has(form, 'preserve')
         });
       }
     });
@@ -2269,13 +2336,15 @@ class TargetClosure extends HTMLElement {
     var result = [];
 
     var name = this.getAttribute('name');
+    // closureEl: a control of a form may be called `closest` or
+    // `getAttribute`, and shadow that member of the form
     this.querySelectorAll('form[closure]').forEach(function(f) {
-      var inner = f.closest('target-closure');
+      var inner = closureEl.closest(f, 'target-closure');
       if (behavior === 'combine-sections' && inner !== self) return;
       // A form that names another closure is that closure's, not ours: the
       // submit handler says the same. combine-children takes the forms of
       // the closures inside too, so there the name of its own closure counts.
-      var named = f.getAttribute('closure');
+      var named = closureEl.attr(f, 'closure');
       if (named && named !== (name || '') && named !== (inner.getAttribute('name') || '')) return;
       result.push(f);
     });
@@ -2419,11 +2488,12 @@ class TargetClosure extends HTMLElement {
     var self = this;
     var forms = this.querySelectorAll('form[closure]');
     forms.forEach(function(form) {
-      if (form.closest('target-closure') !== self) return;
-      var formSection = form.getAttribute('section') || '';
+      // closureEl: a control of the form may shadow these members
+      if (closureEl.closest(form, 'target-closure') !== self) return;
+      var formSection = closureEl.attr(form, 'section') || '';
       if (section !== '*' && formSection !== section) return;
 
-      var fields = form.querySelectorAll('closure-form-field');
+      var fields = closureEl.all(form, 'closure-form-field');
       for (var i = 0; i < fields.length; i++) {
         fields[i].classList.add('cfr-ro');
         var inputs = fields[i].querySelectorAll('input, select, textarea');
@@ -2549,7 +2619,8 @@ class ClosureTemplate extends HTMLElement {
       }
     }
 
-    // Build the submission form
+    // Build the submission form. Its fields are added with closureEl.append:
+    // one of them may be called `appendChild`, and shadow that member
     var form = document.createElement('form');
     form.method = method;
     form.action = url;
@@ -2562,7 +2633,7 @@ class ClosureTemplate extends HTMLElement {
         hidden.type = 'hidden';
         hidden.name = key;
         hidden.value = value;
-        form.appendChild(hidden);
+        closureEl.append(form, hidden);
       });
     } else if (sections.length === 0) {
       // Button-triggered with no template-sections: emit the merged
@@ -2573,7 +2644,7 @@ class ClosureTemplate extends HTMLElement {
           dHidden.type = 'hidden';
           dHidden.name = dsec ? dsec + '_' + dkey : dkey;
           dHidden.value = data[dsec][dkey];
-          form.appendChild(dHidden);
+          closureEl.append(form, dHidden);
         }
       }
     } else {
@@ -2587,7 +2658,7 @@ class ClosureTemplate extends HTMLElement {
       hidden.type = 'hidden';
       hidden.name = f.name;
       hidden.value = f.value;
-      form.appendChild(hidden);
+      closureEl.append(form, hidden);
     });
 
     // Send
@@ -2603,11 +2674,17 @@ class ClosureTemplate extends HTMLElement {
         // they replace the query the url already has, unless the
         // <template-url> says `preserve`; repeated names and the fragment
         // are kept.
-        var getUrl = new URL(fetchUrl, document.baseURI);
-        var getUrlEl = this._findUrlElement(role);
-        if (!(getUrlEl && getUrlEl.hasAttribute('preserve'))) getUrl.search = '';
-        new FormData(form).forEach(function(v, k) { getUrl.searchParams.append(k, v); });
-        fetchUrl = getUrl.href;
+        // A url that cannot be parsed is left as written: the request then
+        // fails, as one the network refuses (_handleNoResponse), instead of
+        // an exception out of here.
+        var getUrl = null;
+        try { getUrl = new URL(fetchUrl, document.baseURI); } catch (err) { getUrl = null; }
+        if (getUrl) {
+          var getUrlEl = this._findUrlElement(role);
+          if (!(getUrlEl && getUrlEl.hasAttribute('preserve'))) getUrl.search = '';
+          new FormData(form).forEach(function(v, k) { getUrl.searchParams.append(k, v); });
+          fetchUrl = getUrl.href;
+        }
       } else if (sendBehavior === 'fetch-json') {
         var jsonData = {};
         new FormData(form).forEach(function(v, k) {
@@ -2649,7 +2726,8 @@ class ClosureTemplate extends HTMLElement {
         self._inFlight = false;
         self._handleResponse(got.response, got.html, responseAttrs, role, editedSince());
       }, function(err) {
-        // No response: the network failed, or the body could not be read
+        // No response: the network failed, the url is not one, or the body
+        // could not be read
         self._inFlight = false;
         self._clearLoading(responseAttrs);
         self._handleNoResponse((err && err.message) || String(err), responseAttrs, role, editedSince());
@@ -2810,7 +2888,8 @@ class ClosureTemplate extends HTMLElement {
   _collectData(forms) {
     var data = {};
     forms.forEach(function(form) {
-      var section = form.getAttribute('section') || '';
+      // closureEl: a control of the form may be called `getAttribute`
+      var section = closureEl.attr(form, 'section') || '';
       if (!data[section]) data[section] = {};
       var target = data[section];
       new FormData(form).forEach(function(value, key) {
@@ -2869,7 +2948,7 @@ class ClosureTemplate extends HTMLElement {
               hidden.type = 'hidden';
               hidden.name = pfx + field;
               hidden.value = vals[vi];
-              form.appendChild(hidden);
+              closureEl.append(form, hidden);
             }
           }
         }
@@ -2886,7 +2965,7 @@ class ClosureTemplate extends HTMLElement {
         hidden.type = 'hidden';
         hidden.name = name;
         hidden.value = JSON.stringify(result);
-        form.appendChild(hidden);
+        closureEl.append(form, hidden);
       }
     });
   }
@@ -3459,6 +3538,9 @@ class ClosureBtn extends HTMLElement {
           idx = e.key === 'ArrowDown' ? Math.min(idx + 1, items.length - 1) : Math.max(idx - 1, 0);
           this._focusItem(items, idx);
         } else if (e.key === 'Enter' && this._focusedItem) {
+          // The item that had the focus may have left the menu since, or
+          // been disabled: it is not activated, and it is let go of
+          if (items.indexOf(this._focusedItem) < 0) { this._focusedItem = null; return; }
           e.preventDefault();
           // same activation as a click on the item: an item with `url`
           // submits there, the others dispatch the event
@@ -3743,11 +3825,16 @@ class ClosureBtnItem extends HTMLElement {
   // it submits there, without it it dispatches the event.
   _activate() {
     if (this.hasAttribute('disabled')) return;
+    // Its menu counts too: the user cannot open a menu that is disabled or
+    // readonly, so its items are not activated by program either (click(),
+    // a trigger-click directive). `disabled` is read as the button reads it
+    const menu = this.closest('closure-btn');
+    if (menu && (menu.hasAttribute('readonly') ||
+        (typeof menu._isDisabled === 'function' ? menu._isDisabled() : menu.hasAttribute('disabled')))) return;
     const url = this.getAttribute('url') || '';
     if (!url) { this._dispatch(); return; }
     // Shared free-mode form; getBtnData() keeps the parent-menu merge.
     // `target`: the window the answer opens in — its own, else the menu's
-    const menu = this.closest('closure-btn');
     const target = this.getAttribute('target') || (menu && menu.getAttribute('target')) || '';
     closureFreeSubmit(this, url, 'post', { target: target });
   }
@@ -4025,6 +4112,13 @@ class ClosureLightbox extends HTMLElement {
       e.preventDefault();
       self.close('cancel');
     });
+    // A close that did not come through close() — the browser's own: a
+    // <form method="dialog"> in the content, close() called on the dialog —
+    // ends the opening too: the automatic close that was pending is not for
+    // the next one. The event may come late (a browser may hold it until
+    // its next frame), so the same is looked at when the dialog is opened
+    // (_showDialog).
+    this._dlg.addEventListener('close', function() { self._dropStaleDelay(); });
 
     // Defer: move closure into body, build dialog, subscribe
     var init = function() { self._initDom(); };
@@ -4036,8 +4130,9 @@ class ClosureLightbox extends HTMLElement {
   }
 
   // Moves the closure into the body and attaches the dialog. Deferred on
-  // connect, but open()/showResponse()/showError() force it synchronously
-  // so showModal() never runs on a detached dialog.
+  // connect, but open() and whatever loads content (_beforeContent) force
+  // it synchronously, so showModal() never runs on a detached dialog and
+  // the content goes through the closure.
   _initDom() {
     // _dlg only exists after connectedCallback built it; the flag is set
     // last so a premature call doesn't poison the later deferred init
@@ -4091,7 +4186,7 @@ class ClosureLightbox extends HTMLElement {
     switch (type) {
     case 'open':
       this._initDom();
-      if (!this._dlg.open) this._dlg.showModal();
+      this._showDialog();
       break;
     case 'close':
       this.close(el.getAttribute('action') || 'server');
@@ -4107,6 +4202,8 @@ class ClosureLightbox extends HTMLElement {
           self._delayTimer = null;
           self.close('timeout');
         }, ms);
+        // armed for the opening that is on show, or for the next one
+        this._delayOpening = !!this._dlg.open;
       }
       break;
     }
@@ -4117,6 +4214,38 @@ class ClosureLightbox extends HTMLElement {
       clearTimeout(this._delayTimer);
       this._delayTimer = null;
     }
+    this._delayOpening = false;
+  }
+
+  // An automatic close that is still pending with the dialog closed, after
+  // an opening it belonged to (_delayOpening), is left over from that
+  // opening: close() cancels it, so the dialog was closed by the browser
+  // itself. It is not for the next opening.
+  _dropStaleDelay() {
+    if (this._delayTimer && this._delayOpening && !this._dlg.open) this._clearDelay();
+  }
+
+  // Opens the dialog, when it is not open. showModal() on an open dialog
+  // throws InvalidStateError: a double click on a button that opens it
+  // would crash the main thread.
+  _showDialog() {
+    if (this._dlg.open) return;
+    this._dropStaleDelay();
+    this._dlg.showModal();
+    // the automatic close that is pending is of this opening
+    if (this._delayTimer) this._delayOpening = true;
+  }
+
+  // Before the lightbox writes new content. It is started and listening to
+  // the <lightbox-response-item> of its closure: that subscription is put
+  // off when the lightbox starts, and content shown before it — in the
+  // script that made the lightbox — would lose its title, its delay or its
+  // close. And the automatic close that was pending belonged to the content
+  // that is leaving: the new one arms its own, if it brings one.
+  _beforeContent() {
+    this._initDom();
+    this._subscribeToClosure();
+    this._clearDelay();
   }
 
   open(opts) {
@@ -4125,15 +4254,15 @@ class ClosureLightbox extends HTMLElement {
     this._action = 'close';
     if (opts.title) this._titleEl.textContent = opts.title;
     if (opts.content) {
+      // the automatic close that was pending belonged to the content that
+      // is leaving, as in setContent()
+      this._clearDelay();
       if (this._closure) this._closure.innerHTML = opts.content;
       else this._body.innerHTML = opts.content;
     }
     if (opts.buttons) this._buildButtons(opts.buttons);
     else this._footer.style.display = 'none';
-    // Guard like showResponse()/showError(): showModal() on an already-open
-    // dialog throws InvalidStateError, so a double-click on a button that calls
-    // open() would otherwise crash the main thread.
-    if (!this._dlg.open) this._dlg.showModal();
+    this._showDialog();
   }
 
   close(action) {
@@ -4172,7 +4301,7 @@ class ClosureLightbox extends HTMLElement {
   // close and open again, or open for the first time, on a response that
   // said to close.
   _present(html) {
-    this._initDom();
+    this._beforeContent();
     var outer = this._closeAsked; // of a response this one is shown from
     this._closeAsked = false;
     this._presenting = (this._presenting || 0) + 1;
@@ -4185,7 +4314,7 @@ class ClosureLightbox extends HTMLElement {
       asked = this._closeAsked;
       this._closeAsked = outer;
     }
-    if (!asked && !this._dlg.open) this._dlg.showModal();
+    if (!asked) this._showDialog();
   }
 
   showError(html) {
@@ -4202,6 +4331,7 @@ class ClosureLightbox extends HTMLElement {
   }
 
   setContent(html) {
+    this._beforeContent();
     if (this._closure) this._closure.loadContent(html);
     else this._body.innerHTML = html;
   }
@@ -4513,6 +4643,8 @@ class ClosureDashboard extends HTMLElement {
 
   connectedCallback() {
     if (this._initialized) {
+      // Back in the page without having started: it starts now
+      if (this._startOwed) { this._startOwed = false; this._deferStart(); return; }
       // Reconnect: listen again to the signals dropped on disconnect
       (this._docListeners || []).forEach(function(l) { document.addEventListener(l.ev, l.fn); });
       return;
@@ -4524,8 +4656,19 @@ class ClosureDashboard extends HTMLElement {
       s.textContent = ClosureDashboard._style;
       document.head.appendChild(s);
     }
+    this._deferStart();
+  }
+
+  // The start is put off: to the end of the load of the page, or to the
+  // next frame. A dashboard that is out of the page by then does not start
+  // there — it would ask for its content with nowhere to show it — and
+  // starts when it comes back (connectedCallback).
+  _deferStart() {
     var self = this;
-    var init = function() { self._initDom(); };
+    var init = function() {
+      if (!self.isConnected) { self._startOwed = true; return; }
+      self._initDom();
+    };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', init, { once: true });
     } else {
@@ -8175,6 +8318,10 @@ class ClosureDataGrid extends HTMLElement {
         for (const keyDef of gk.keys) {
           if (this._matchKey(e, keyDef)) {
             e.preventDefault();
+            // One press, one action. The repeats of a key kept down are
+            // still the shortcut's — they do not fall through to the keys
+            // that move the rows — and run nothing more.
+            if (e.repeat) return;
             if (gk.action === 'deselect') {
               rows.forEach(r => r.classList.remove('focused'));
               this._selectedIdx = -1;
@@ -8362,6 +8509,10 @@ class ClosureDataGrid extends HTMLElement {
         }
         break;
       }
+      default:
+        // a mode nobody knows: say so, instead of a key or a button that
+        // does nothing without a word
+        console.warn('closure-data-grid: unknown mode "' + mode + '"');
     }
   }
 
@@ -9052,14 +9203,18 @@ class CheckboxTree extends HTMLElement {
       self._cascadeUpIn(cb, treeClone);
     });
 
-    // Wrap in div for styling
+    // Wrap in div for styling. The <style> goes to the page with the
+    // dialog, so every rule is limited to the wrapper: a bare `ul`, `li`
+    // or `label` would restyle the lists and labels of the whole page
+    // while the dialog is open.
     var wrapper = document.createElement('div');
+    wrapper.className = 'cbt-dlg';
     var wrapStyle = document.createElement('style');
     wrapStyle.textContent = [
-      'ul { list-style: none; padding-left: 20px; margin: 0; }',
-      '.cbt-dlg-tree { padding-left: 0; }',
-      'li { margin: 4px 0; }',
-      'label { cursor: pointer; user-select: none; }',
+      '.cbt-dlg ul { list-style: none; padding-left: 20px; margin: 0; }',
+      '.cbt-dlg .cbt-dlg-tree { padding-left: 0; }',
+      '.cbt-dlg li { margin: 4px 0; }',
+      '.cbt-dlg label { cursor: pointer; user-select: none; }',
     ].join('\n');
     wrapper.appendChild(wrapStyle);
     wrapper.appendChild(treeClone);
@@ -9082,6 +9237,8 @@ class CheckboxTree extends HTMLElement {
     // Defer open — lightbox needs a frame to initialize its dialog
     requestAnimationFrame(function() {
       requestAnimationFrame(function() {
+        // Taken out of the page meanwhile: a dialog out of it cannot open
+        if (!lb.isConnected) return;
         lb.open({
           title: title,
           content: '',
@@ -9753,12 +9910,12 @@ class ClosureTabBar extends HTMLElement {
 
   connectedCallback() {
     if (this._initialized) {
-      // Reconnect: listen again to the show-source checkboxes dropped on
+      // Reconnect: listen again to the show-source checkboxes, dropped on
       // disconnect, and take the state they have now
-      (this._showSourceBindings || []).forEach(function(b) {
-        b.src.addEventListener('change', b.fn);
-        b.fn();
-      });
+      if (this._onSourceChange) {
+        document.addEventListener('change', this._onSourceChange, true);
+        this._takeShowSources();
+      }
       return;
     }
     this._initialized = true;
@@ -9778,10 +9935,8 @@ class ClosureTabBar extends HTMLElement {
   }
 
   disconnectedCallback() {
-    // the checkboxes live outside the bar: let go of them
-    (this._showSourceBindings || []).forEach(function(b) {
-      b.src.removeEventListener('change', b.fn);
-    });
+    // the checkboxes live outside the bar: stop listening to them
+    if (this._onSourceChange) document.removeEventListener('change', this._onSourceChange, true);
   }
 
   _build() {
@@ -9821,22 +9976,36 @@ class ClosureTabBar extends HTMLElement {
     return result;
   }
 
+  // A tab follows its show-source checkbox by the id, not by the element:
+  // the checkbox may come to the page after the bar, and be replaced by
+  // another one with the same id. So the bar listens on the document — in
+  // the capture phase, where a listener of the page that stops the event on
+  // its way up does not leave it blind — and attends the `change` of the
+  // element that has that id.
   _bindShowSources() {
     var self = this;
-    this._showSourceBindings = [];
+    this._onSourceChange = function(e) {
+      var src = e.target;
+      var id = src && src.id;
+      if (!id || document.getElementById(id) !== src) return;
+      self._getTabs().forEach(function(tab) {
+        if (tab.getAttribute('show-source') === id) self._applyShowSource(tab, src.checked);
+      });
+    };
+    // Apply initial state
+    this._takeShowSources();
+    // Kept, so disconnect can stop listening and a reconnect listen again.
+    // A bar built while out of the page starts listening when it comes back
+    if (this.isConnected) document.addEventListener('change', this._onSourceChange, true);
+  }
+
+  // The state the show-source checkboxes that are in the page have now
+  _takeShowSources() {
+    var self = this;
     this._getTabs().forEach(function(tab) {
       var srcId = tab.getAttribute('show-source');
-      if (!srcId) return;
-      var src = document.getElementById(srcId);
-      if (!src) return;
-      // Apply initial state
-      self._applyShowSource(tab, src.checked);
-      // Listen for changes — kept, so disconnect can stop listening and a
-      // reconnect listen again. A bar built while out of the page starts
-      // listening when it comes back
-      var fn = function() { self._applyShowSource(tab, src.checked); };
-      self._showSourceBindings.push({ src: src, fn: fn });
-      if (self.isConnected) src.addEventListener('change', fn);
+      var src = srcId ? document.getElementById(srcId) : null;
+      if (src) self._applyShowSource(tab, src.checked);
     });
   }
 
@@ -10488,12 +10657,23 @@ class FingerprintHands extends HTMLElement {
     }
     this._initialized = true;
     if (!this.hasAttribute('tabindex')) this.setAttribute('tabindex', '0');
+    // A value given before the element was upgraded (a row bound in the
+    // copy of a card, a value set by program) is an own property that hides
+    // the accessor: it is taken out here, and applied below
+    var early = null;
+    if (Object.prototype.hasOwnProperty.call(this, 'value')) {
+      early = this.value;
+      delete this.value;
+    }
     if (this.hasAttribute('value')) this.value = this.getAttribute('value');
     // The fingers it is loaded with: what a reset of the form, or an empty
     // value, takes it back to
     var self = this;
     this._loaded = {};
     FingerprintHands._fingers.forEach(function(f) { self._loaded[f] = self.getAttribute(f); });
+    // The early value comes after: it is not what the hands were loaded
+    // with. An empty one changes nothing.
+    if (early !== null && early !== undefined && early !== '') this.value = String(early);
     this._render();
     this._updateFormValue();
     this._bindKeyboard();

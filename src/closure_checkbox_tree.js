@@ -412,14 +412,18 @@ class CheckboxTree extends HTMLElement {
       self._cascadeUpIn(cb, treeClone);
     });
 
-    // Wrap in div for styling
+    // Wrap in div for styling. The <style> goes to the page with the
+    // dialog, so every rule is limited to the wrapper: a bare `ul`, `li`
+    // or `label` would restyle the lists and labels of the whole page
+    // while the dialog is open.
     var wrapper = document.createElement('div');
+    wrapper.className = 'cbt-dlg';
     var wrapStyle = document.createElement('style');
     wrapStyle.textContent = [
-      'ul { list-style: none; padding-left: 20px; margin: 0; }',
-      '.cbt-dlg-tree { padding-left: 0; }',
-      'li { margin: 4px 0; }',
-      'label { cursor: pointer; user-select: none; }',
+      '.cbt-dlg ul { list-style: none; padding-left: 20px; margin: 0; }',
+      '.cbt-dlg .cbt-dlg-tree { padding-left: 0; }',
+      '.cbt-dlg li { margin: 4px 0; }',
+      '.cbt-dlg label { cursor: pointer; user-select: none; }',
     ].join('\n');
     wrapper.appendChild(wrapStyle);
     wrapper.appendChild(treeClone);
@@ -442,6 +446,8 @@ class CheckboxTree extends HTMLElement {
     // Defer open — lightbox needs a frame to initialize its dialog
     requestAnimationFrame(function() {
       requestAnimationFrame(function() {
+        // Taken out of the page meanwhile: a dialog out of it cannot open
+        if (!lb.isConnected) return;
         lb.open({
           title: title,
           content: '',

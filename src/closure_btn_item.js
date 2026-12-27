@@ -79,6 +79,11 @@ Consumed (with fallbacks):
 > `<target-closure>` entirely — useful for "free" actions like signing
 > out from inside a dropdown.
 
+> **Note:** an item of a menu that is `disabled` or `readonly` does
+> nothing, also when it is pressed by program (`click()`, a
+> `trigger-click` directive): the user cannot open that menu, and a
+> script does not act through it either.
+
 ---
 %%>*/
 
@@ -182,11 +187,16 @@ class ClosureBtnItem extends HTMLElement {
   // it submits there, without it it dispatches the event.
   _activate() {
     if (this.hasAttribute('disabled')) return;
+    // Its menu counts too: the user cannot open a menu that is disabled or
+    // readonly, so its items are not activated by program either (click(),
+    // a trigger-click directive). `disabled` is read as the button reads it
+    const menu = this.closest('closure-btn');
+    if (menu && (menu.hasAttribute('readonly') ||
+        (typeof menu._isDisabled === 'function' ? menu._isDisabled() : menu.hasAttribute('disabled')))) return;
     const url = this.getAttribute('url') || '';
     if (!url) { this._dispatch(); return; }
     // Shared free-mode form; getBtnData() keeps the parent-menu merge.
     // `target`: the window the answer opens in — its own, else the menu's
-    const menu = this.closest('closure-btn');
     const target = this.getAttribute('target') || (menu && menu.getAttribute('target')) || '';
     closureFreeSubmit(this, url, 'post', { target: target });
   }

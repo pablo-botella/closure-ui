@@ -460,6 +460,9 @@ class ClosureBtn extends HTMLElement {
           idx = e.key === 'ArrowDown' ? Math.min(idx + 1, items.length - 1) : Math.max(idx - 1, 0);
           this._focusItem(items, idx);
         } else if (e.key === 'Enter' && this._focusedItem) {
+          // The item that had the focus may have left the menu since, or
+          // been disabled: it is not activated, and it is let go of
+          if (items.indexOf(this._focusedItem) < 0) { this._focusedItem = null; return; }
           e.preventDefault();
           // same activation as a click on the item: an item with `url`
           // submits there, the others dispatch the event
