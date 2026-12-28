@@ -37,7 +37,7 @@ that to a `<closure-data-grid>` (or your own fetch) to actually reload.
 | `type="text"`      | free text input |
 | `options="a,b,c"`  | inline options for `select` |
 | `map-data-id="id"` | populate options from a `<data-map>` (map-item: `value` / `label`) |
-| `no-all`           | omit the leading "All" empty option |
+| `no-all`           | take the "All" option out of the list of a `select`, and nothing more: the field can still have nothing applied — see *Behaviour* |
 | `placeholder="x"`  | placeholder for `type="text"` inputs (default `Search…`) |
 | `default="x"`      | initial value seeded into the field on first build (opt-in; overridden by a programmatic `setValues()`) |
 
@@ -47,7 +47,7 @@ that to a `<closure-data-grid>` (or your own fetch) to actually reload.
 |---|---|
 | `label="x"`         | preset chip label |
 | `data-<field>="v"`  | values to apply when the preset is selected |
-| `clear`             | preset that resets all fields |
+| `clear`             | preset that empties every field: nothing is left applied, and a `default` is not put back |
 
 ### `<filter-set-value-btn>`
 
@@ -125,6 +125,12 @@ chip.
 
 > **Note:** Enter in a text field of the dialog applies the filter, as the
 > Apply button does.
+
+> **Note — `no-all`.** It takes the "All" option out of the list and
+> nothing more: the field can still have nothing applied. The dialog then
+> shows it with no option chosen, and Apply applies nothing to it. Once an
+> option is applied, the way back to nothing is the × of its chip or a
+> `clear` preset: the dialog offers no "All" to choose.
 
 ---
 %%>*/
@@ -288,6 +294,9 @@ class ClosureFilterBar extends HTMLElement {
           opt.textContent = o.label;
           input.appendChild(opt);
         });
+        // With no "All" the select would start on its first option. Nothing
+        // is applied to the field yet: it starts with no option chosen
+        if (f.noAll) this._clearInput(input);
         this._inputs[f.name] = input;
         lbl.appendChild(input);
       } else if (f.type === 'checkbox') {
@@ -462,12 +471,11 @@ class ClosureFilterBar extends HTMLElement {
 
   get values() { return this._normalizedValues(); }
 
-  // Reset an input deterministically. A `<select no-all>` has no empty option,
-  // so `input.value = ''` is silently ignored and leaves a stale (phantom)
-  // selection that _apply() would then re-read. selectedIndex = 0 always works.
+  // Leaves an input of the dialog with nothing in it. A select takes its
+  // option of empty value, "All". One that has none (`no-all`) is left with
+  // no option chosen: the dialog shows it blank, and its value is ''.
   _clearInput(input) {
-    if (input.tagName === 'SELECT') input.selectedIndex = 0;
-    else input.value = '';
+    input.value = '';
   }
 
   // Puts in the fields of the dialog the values that are applied.

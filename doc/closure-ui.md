@@ -3545,7 +3545,7 @@ that to a `<closure-data-grid>` (or your own fetch) to actually reload.
 | `type="text"`      | free text input |
 | `options="a,b,c"`  | inline options for `select` |
 | `map-data-id="id"` | populate options from a `<data-map>` (map-item: `value` / `label`) |
-| `no-all`           | omit the leading "All" empty option |
+| `no-all`           | take the "All" option out of the list of a `select`, and nothing more: the field can still have nothing applied — see *Behaviour* |
 | `placeholder="x"`  | placeholder for `type="text"` inputs (default `Search…`) |
 | `default="x"`      | initial value seeded into the field on first build (opt-in; overridden by a programmatic `setValues()`) |
 
@@ -3555,7 +3555,7 @@ that to a `<closure-data-grid>` (or your own fetch) to actually reload.
 |---|---|
 | `label="x"`         | preset chip label |
 | `data-<field>="v"`  | values to apply when the preset is selected |
-| `clear`             | preset that resets all fields |
+| `clear`             | preset that empties every field: nothing is left applied, and a `default` is not put back |
 
 ### `<filter-set-value-btn>`
 
@@ -3633,6 +3633,12 @@ chip.
 
 > **Note:** Enter in a text field of the dialog applies the filter, as the
 > Apply button does.
+
+> **Note — `no-all`.** It takes the "All" option out of the list and
+> nothing more: the field can still have nothing applied. The dialog then
+> shows it with no option chosen, and Apply applies nothing to it. Once an
+> option is applied, the way back to nothing is the × of its chip or a
+> `clear` preset: the dialog offers no "All" to choose.
 
 ---
 

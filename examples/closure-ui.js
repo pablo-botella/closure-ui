@@ -5931,6 +5931,9 @@ class ClosureFilterBar extends HTMLElement {
           opt.textContent = o.label;
           input.appendChild(opt);
         });
+        // With no "All" the select would start on its first option. Nothing
+        // is applied to the field yet: it starts with no option chosen
+        if (f.noAll) this._clearInput(input);
         this._inputs[f.name] = input;
         lbl.appendChild(input);
       } else if (f.type === 'checkbox') {
@@ -6105,12 +6108,11 @@ class ClosureFilterBar extends HTMLElement {
 
   get values() { return this._normalizedValues(); }
 
-  // Reset an input deterministically. A `<select no-all>` has no empty option,
-  // so `input.value = ''` is silently ignored and leaves a stale (phantom)
-  // selection that _apply() would then re-read. selectedIndex = 0 always works.
+  // Leaves an input of the dialog with nothing in it. A select takes its
+  // option of empty value, "All". One that has none (`no-all`) is left with
+  // no option chosen: the dialog shows it blank, and its value is ''.
   _clearInput(input) {
-    if (input.tagName === 'SELECT') input.selectedIndex = 0;
-    else input.value = '';
+    input.value = '';
   }
 
   // Puts in the fields of the dialog the values that are applied.
