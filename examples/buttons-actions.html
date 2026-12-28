@@ -251,13 +251,14 @@
 </closure-status-bar>
 
 <p>The same bar with the group constrained through its own
-   <code>wr="*,180px"</code> width-range attribute (no page CSS involved): the
-   group switches to grid mode and the <code>stretch-priority="0"</code> button
-   absorbs the empty cell:</p>
+   <code>wr="*,200px"</code> width-range attribute (no page CSS involved): the
+   group switches to grid mode, two buttons in a row, and the
+   <code>stretch-priority="0"</code> button absorbs the empty cell — it takes
+   the whole last row:</p>
 
 <closure-status-bar type="white">
   <label>Order #1042</label>
-  <status-buttons wr="*,180px">
+  <status-buttons wr="*,200px">
     <closure-btn ct-role="approve">Approve</closure-btn>
     <closure-btn ct-role="reject">Reject</closure-btn>
     <closure-btn ct-role="hold">Hold</closure-btn>
@@ -268,7 +269,7 @@
 
 <pre>&lt;closure-status-bar type="white"&gt;
   &lt;label&gt;Order #1042&lt;/label&gt;
-  &lt;status-buttons&gt;            &lt;!-- add wr="*,180px" to cap its width --&gt;
+  &lt;status-buttons&gt;            &lt;!-- add wr="*,200px" to cap its width --&gt;
     &lt;closure-btn ct-role="approve"&gt;Approve&lt;/closure-btn&gt;
     &lt;closure-btn ct-role="reject"&gt;Reject&lt;/closure-btn&gt;
     &lt;closure-btn ct-role="hold"&gt;Hold&lt;/closure-btn&gt;

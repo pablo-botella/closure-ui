@@ -3168,16 +3168,17 @@ Any button-like elements. Each child can opt in to stretching with:
 ## Behaviour
 
 > **Note:** the layout runs in two modes. **Mode 1**: all buttons fit
-> in one row at their natural width, the gaps between them counted —
-> only adds left-border separators.
-> **Mode 2**: too wide — picks the column count with the fewest empty
-> cells (preferring more columns on ties), then stretches the
-> highest-priority candidate to fill them. If no child has
-> `stretch-priority`, the last button stretches by default.
-
-> **Note:** stretching may also fail if the candidate's row can't
-> accommodate the extra cells without pushing siblings to a new row;
-> in that case the algorithm falls back to a non-stretching layout.
+> in one row at their natural width, the gaps between them and their
+> separators counted — only adds left-border separators.
+> **Mode 2**: they do not — the buttons go into a grid of equal columns.
+> A column count fits when its columns are at least as wide as the widest
+> button, and it is lower than the number of buttons. Of the counts that
+> fit, from two up, the one with the fewest empty cells is taken, and the
+> highest one on a tie; one column is taken only when two do not fit. So
+> with room for two columns or more the buttons are never stacked in one.
+> One button is stretched over the empty cells: the candidate with the
+> lowest `stretch-priority` that fits stretched in its row and, when none
+> fits or none has the attribute, the last button.
 
 > **Note:** the reflow is throttled by `_lastW` — repeat
 > `ResizeObserver` callbacks at the same width are no-ops.

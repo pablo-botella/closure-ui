@@ -5540,24 +5540,41 @@ class StatusButtons extends HTMLElement {
     var gap = parseFloat(gapCss) || 0;
     if (/%$/.test(gapCss)) gap = containerW * gap / 100;
 
+    var rowLacksRoom = false;
+
     // MODE 1: All fit in one row — natural sizes, just borders
     if (totalW + gap * (n - 1) <= containerW) {
       children.forEach(function(c, i) {
         c.style.borderLeft = (i === 0) ? 'none' : borderColor;
       });
-      this._reflowing = false;
-      return;
+      // A separator makes a button of natural width 1px wider, and a group
+      // as wide as its buttons grows with them: both are measured again with
+      // the separators on. When the row no longer holds them, it is the grid.
+      var rowW = this.clientWidth;
+      var rowGap = /%$/.test(gapCss) ? rowW * parseFloat(gapCss) / 100 : gap;
+      var sepW = 0;
+      children.forEach(function(c) { sepW += c.offsetWidth; });
+      if (sepW + rowGap * (n - 1) <= rowW) {
+        this._lastW = rowW; // the width the row ends with: the one the observer sees
+        this._reflowing = false;
+        return;
+      }
+      rowLacksRoom = true;
     }
 
     // MODE 2: Need grid
-    // Calculate best columns: fit in available width, with the fewest empty cells
+    // The columns that fit in the available width, each as wide as the widest button
     var maxCols = Math.max(1, Math.floor((containerW + gap) / (maxBtnW + gap)));
     if (maxCols > n) maxCols = n;
+    // The buttons do not fit in one row, so the grid has fewer columns than buttons
+    if (maxCols > n - 1) maxCols = Math.max(1, n - 1);
 
-    // Find cols with the fewest empty cells; on tie prefer more cols
+    // Of the counts that fit, the one with the fewest empty cells; on a tie,
+    // more columns. The search starts at two columns: one column leaves no
+    // empty cell, so it would win always. It is taken only when two do not fit.
     var cols = 1;
-    var fewestEmpty = n; // worst case: 1 col, 0 empty cells but check anyway
-    for (var tryC = 1; tryC <= maxCols; tryC++) {
+    var fewestEmpty = n; // more than any count can leave
+    for (var tryC = (maxCols >= 2 ? 2 : 1); tryC <= maxCols; tryC++) {
       var tryRows = Math.ceil(n / tryC);
       var tryEmpty = (tryC * tryRows) - n;
       if (tryEmpty < fewestEmpty || (tryEmpty === fewestEmpty && tryC > cols)) {
@@ -5639,6 +5656,12 @@ class StatusButtons extends HTMLElement {
 
         btn.style.width = cellW(item.span);
         btn.style.borderLeft = isFirstCol ? 'none' : borderColor;
+        // A group as wide as its buttons asks, as a grid, for less width than
+        // its row needs: the first button of a row has no separator. Given
+        // more room it would not grow, and nothing would tell it that the row
+        // fits now. So where the row lacks only the room of its separators,
+        // every button keeps that room: an unseen border at the start of a row.
+        if (rowLacksRoom && isFirstCol && btn !== children[0]) btn.style.borderLeft = '1px solid transparent';
         btn.style.borderBottom = isLastRow ? 'none' : borderColor;
         btn.style.setProperty('--form-btn-width', '100%');
         btn.style.setProperty('--form-btn-height', '100%');
