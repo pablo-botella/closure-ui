@@ -148,7 +148,7 @@ empty, or without tooltip, instead of showing the bare words of the format.
 | Attribute on a descendant | Effect |
 |---|---|
 | `return-refresh="row"` | the element takes the user to **another window** with the row on show — a `<form>` or a link with a `target`. When the user comes back to this window, the grid asks the server for that row again (its `single-row` query) |
-| `return-refresh="all"` | the same, but the grid asks for its whole page again, staying where the user was |
+| `return-refresh="all"` | the same, but the grid asks for its whole page again, staying where the user was — on the last page there is, when its page is gone |
 
 ```html
 <closure-row-viewer target="users-grid">

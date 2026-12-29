@@ -6591,8 +6591,11 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  // `byKey`: the keyboard asked for the page (see _keyPage)
-  _fetchDynamic(byKey) {
+  // `byKey`: the keyboard asked for the page (see _keyPage).
+  // `stay`: the request is a reload in place, and `stay.idx` the position
+  // to stay on (see _reloadPage). The place goes with the request it was
+  // kept for: a request that takes its turn has nothing of it.
+  _fetchDynamic(byKey, stay) {
     if (this._detailIdle) return; // a detail asks for nothing while its master gives it nothing
     const qd = this._queryDef;
     const params = this._resolveParams();
@@ -6626,8 +6629,8 @@ class ClosureDataGrid extends HTMLElement {
         if (resp.error) { this._showError(resp.error); return; }
         this._gotoId = null; // one-shot: don't resend on later requests
         const res = resp.result || {};
-        this._rows = resp.data || [];
-        this._total = res.total || this._rows.length;
+        const rows = resp.data || [];
+        this._total = res.total || rows.length;
         this._eof = res.eof || false;
         if (res.offset !== undefined) {
           const ps = this.pageSize;
@@ -6635,8 +6638,19 @@ class ClosureDataGrid extends HTMLElement {
           // pageSize 0 → res.offset / 0 = NaN → page=NaN on every later fetch.
           this._currentPage = ps > 0 ? Math.floor(res.offset / ps) + 1 : 1;
         }
+        // A reload in place whose page is no longer there — it comes with no
+        // rows, and it is beyond the last page the total gives: the last one
+        // there is, asked for once. Whatever that one brings is what stays.
+        if (stay && !stay.again && !rows.length && this._currentPage > this.totalPages) {
+          this._currentPage = this.totalPages;
+          this._fetchDynamic(false, { idx: stay.idx, again: true });
+          return;
+        }
+        this._rows = rows;
         if (res.select_index !== undefined && res.select_index >= 0) {
           this._pendingFocusIdx = res.select_index;
+        } else if (stay) {
+          this._pendingFocusIdx = stay.idx;
         }
         this._renderPage(false, true, this._keyFetch === seq ? 'page' : '');
         this._syncColWidths();
@@ -7110,11 +7124,10 @@ class ClosureDataGrid extends HTMLElement {
         if (fromMaster(e)) this._refreshFromMaster(e.detail ? e.detail.row : null);
       };
       // The row of the master was refreshed in place: read it again, staying
-      // on the position the user is on
+      // on the page and the position the user is on
       this._onMasterUpdate = e => {
         if (!fromMaster(e) || !e.detail || !this._masterRow || e.detail.row !== this._masterRow) return;
-        if (this._selectedIdx >= 0) this._pendingFocusIdx = this._selectedIdx;
-        this._refreshFromMaster(this._masterRow);
+        this._refreshFromMaster(this._masterRow, true);
       };
     }
     document.addEventListener(this._detailEvent, this._onMasterEvent, true);
@@ -7138,7 +7151,10 @@ class ClosureDataGrid extends HTMLElement {
   // The master has another current row, or none. A detail has nothing to
   // show while its master gives it nothing: no current row or, when the
   // detail is filtered by a key, a row with no value in that field.
-  _refreshFromMaster(row) {
+  // `inPlace`: it is the row the detail was reading, refreshed in place. The
+  // detail reads it again and stays where the user is: on its page and its
+  // position. Any other row of the master starts on the first page, first row.
+  _refreshFromMaster(row, inPlace) {
     this._masterRow = row || null;
     // What the master says now is what the detail shows: an answer that was
     // lost while the detail was out of the page is not asked for again
@@ -7153,14 +7169,20 @@ class ClosureDataGrid extends HTMLElement {
       this._detailClear();
       return;
     }
+    // The place to stay on. A detail that had nothing to show has none
+    const keep = inPlace && !this._detailIdle
+      ? { page: this._currentPage, idx: this._selectedIdx < 0 ? 0 : this._selectedIdx }
+      : null;
     this._detailIdle = false;
-    this._currentPage = 1;
-    this._selectedIdx = 0;
-    this._selectedAbs = 0;
+    if (!keep) {
+      this._currentPage = 1;
+      this._selectedIdx = 0;
+      this._selectedAbs = 0;
+    }
 
     if (this._detailRows) {
       const rows = this._readPath(this._masterRow, this._detailRows);
-      this._setRows(Array.isArray(rows) ? rows : []);
+      this._setRows(Array.isArray(rows) ? rows : [], keep);
       return;
     }
 
@@ -7168,21 +7190,38 @@ class ClosureDataGrid extends HTMLElement {
       this._detailFilters = {};
       this._detailFilters[this._detailKey] = String(masterValue);
       this._filters = { ...(this._filters || {}), ...this._detailFilters };
-      this._applyFilterMode();
+      this._applyFilterMode(keep);
       return;
     }
 
-    if (this._isDynamic) this._fetchDynamic();
-    else if (this._isStaticByRequest) this._fetchStatic();
-    else this._renderPage();
+    if (this._isDynamic) {
+      this._fetchDynamic(false, keep);
+    } else if (this._isStaticByRequest) {
+      if (keep) this._keepPlace = keep;
+      this._fetchStatic();
+    } else {
+      if (keep) this._stayOn(keep);
+      this._renderPage();
+    }
   }
 
   // ---
-  _setRows(rows) {
+  // `keep`: the page and the position to stay on (see _stayOn)
+  _setRows(rows, keep) {
     this._allRows = rows || [];
     this._applyFilters();
+    if (keep) this._stayOn(keep);
     this._renderPage();
     this._syncColWidths();
+  }
+
+  // ---
+  // With every row of the grid here, the place to stay on. A page that is no
+  // longer there is the last one there is; a position that is no longer
+  // there is the last row of the page (_renderPage sees to that).
+  _stayOn(keep) {
+    this._currentPage = Math.min(keep.page, this.totalPages);
+    this._pendingFocusIdx = keep.idx;
   }
 
   // ---
@@ -7214,19 +7253,30 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _applyFilterMode() {
-    this._currentPage = 1;
-    this._selectedIdx = 0;
-    this._selectedAbs = 0;
+  // `keep`: the filter is the one it was and the grid stays on that page and
+  // that position (a detail whose row of the master was refreshed in place)
+  _applyFilterMode(keep) {
     // Dynamic grids default to re-fetching with the live filter values —
     // their _allRows is empty, so local filtering would blank the grid
     const filterMode = this.getAttribute('filter') || (this._isDynamic ? 'fetch' : 'local');
-    if (filterMode === 'fetch' && this._queryDef) {
-      this._fetchDynamic();
+    const asks = filterMode === 'fetch' && !!this._queryDef;
+    // The position goes with the request. A grid that is not dynamic and
+    // asks all the same (static with filter="fetch") starts on its first
+    // page, as it did: only the position is kept
+    const stay = keep ? { idx: keep.idx } : null;
+    if (asks && !this._isDynamic) keep = null;
+    if (!keep) {
+      this._currentPage = 1;
+      this._selectedIdx = 0;
+      this._selectedAbs = 0;
+    }
+    if (asks) {
+      this._fetchDynamic(false, stay);
     } else if (filterMode === 'navigate' && this._queryDef) {
       this._navigateWithParams();
     } else {
       this._applyFilters();
+      if (keep) this._stayOn(keep);
       this._renderPage();
       this._syncColWidths();
     }
@@ -8602,7 +8652,8 @@ class ClosureDataGrid extends HTMLElement {
   // For mode="refresh-row": gives the function that asks the server again
   // for the row an action was launched on. Rows bundled in the row of a
   // master cannot be asked for alone: there the row is the one the master
-  // had when the action was launched, the rule of expectReturn().
+  // had when the action was launched, the rule of expectReturn() — whatever
+  // the row of the detail, and also when the detail has none.
   _rowAsker(row) {
     const bundled = !!(this._detailRows && this._masterGrid());
     if (bundled) row = this._masterRow;
@@ -8781,14 +8832,15 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   // Asks again for what the grid shows, staying on the page and the position
-  // the user is on (refresh() goes back to the first page). An inline grid has
-  // nobody to ask: its rows came written in the page.
+  // the user is on (refresh() goes back to the first page). A page that is
+  // no longer there is the last one there is, and a position that is no
+  // longer there the last row of the page. An inline grid has nobody to ask:
+  // its rows came written in the page.
   _reloadPage() {
     if (this._detailIdle) return;
     const idx = this._selectedIdx < 0 ? 0 : this._selectedIdx;
     if (this._isDynamic) {
-      this._pendingFocusIdx = idx;
-      this._fetchDynamic();
+      this._fetchDynamic(false, { idx });
     } else if (this._isStaticByRequest) {
       this._keepPlace = { page: this._currentPage, idx };
       this._fetchStatic();

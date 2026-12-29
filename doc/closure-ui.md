@@ -3891,6 +3891,15 @@ empty). It has then no rows and no current row, and says so once
 meanwhile is kept and applied when the master has a row again; `refresh()`
 does nothing until then.
 
+When the row of the master is refreshed in place (`row-update`: its
+`refreshRow()` or `updateRow()`, the `refresh-row` event,
+`return-refresh="row"`, `mode="refresh-row"`) the detail reads it again and
+stays on the page and the position it was on; a detail that asks a server
+asks for that page. A page that is no longer there is the last one there
+is, and a position that is no longer there the last row of the page. When
+the master goes to another row, the detail starts on its first page, first
+row.
+
 The master is named by its id, and the detail follows whatever grid has
 that id: one that comes to the page after the detail, or a new one put in
 the place of the first.
@@ -4195,7 +4204,7 @@ has the format of a page of the grid (JSON by default, `<g-row>` with
 | Answer | Effect |
 |---|---|
 | one row — `data: [row]`, or one `<g-row>` | replaces the data of that row, in place |
-| `result.remove` true — `<query-result remove>` in a `<g-row>` answer | the row leaves the list: it is gone, or no longer belongs to what the grid shows. An inline or static grid drops it; a dynamic grid asks for its page again, staying where the user was |
+| `result.remove` true — `<query-result remove>` in a `<g-row>` answer | the row leaves the list: it is gone, or no longer belongs to what the grid shows. An inline or static grid drops it; a dynamic grid asks for its page again, staying where the user was — on the last page there is, when its page is gone |
 | neither of them, an `error`, or a request that fails | the row stays as it is |
 
 A replaced row fires `row-update`: a `<closure-row-viewer>` on that row, and a
@@ -4250,9 +4259,11 @@ comes back in that row.
 - A grid with no `single-row` query sends the action and cannot ask for the
   row: it says so in the console (`console.warn`).
 - With no row selected only the `data-*` are sent, as in every mode, and
-  there is no row to ask for.
-- In a detail grid fed by `detail-rows` the row asked for is the row of its
-  master: the unit that comes from the server, as with `return-refresh`.
+  no row is asked for.
+- In a detail grid fed by `detail-rows` the row asked for is always the row
+  of its master — the unit that comes from the server, as with
+  `return-refresh` — also when the detail has no row selected, or no rows
+  at all.
 
 > **Note — the `refresh-row` event is another thing.** The grid also attends
 > an event named `refresh-row` (see *Refreshing after an edit*): it paints
@@ -4831,7 +4842,7 @@ empty, or without tooltip, instead of showing the bare words of the format.
 | Attribute on a descendant | Effect |
 |---|---|
 | `return-refresh="row"` | the element takes the user to **another window** with the row on show — a `<form>` or a link with a `target`. When the user comes back to this window, the grid asks the server for that row again (its `single-row` query) |
-| `return-refresh="all"` | the same, but the grid asks for its whole page again, staying where the user was |
+| `return-refresh="all"` | the same, but the grid asks for its whole page again, staying where the user was — on the last page there is, when its page is gone |
 
 ```html
 <closure-row-viewer target="users-grid">
