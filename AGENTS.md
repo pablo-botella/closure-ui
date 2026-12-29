@@ -3800,8 +3800,8 @@ shows the answer in a lightbox. *Ctrl+E* posts `from=list` and `id` to
 | Attribute | Description |
 |---|---|
 | `key="a,b"` | the keys that run it, separated by commas — see *Writing a key* below |
-| `mode="x"` | what it does: `navigate` (default), `dialog`, `refresh` or `event`. Any other value does nothing, and says so in the console (`console.warn`) |
-| `url="x"` | where `navigate`, `dialog` and `refresh` post. Without it they post to the page itself |
+| `mode="x"` | what it does: `navigate` (default), `dialog`, `refresh`, `refresh-row` or `event`. Any other value does nothing, and says so in the console (`console.warn`) |
+| `url="x"` | where `navigate`, `dialog`, `refresh` and `refresh-row` post. Without it they post to the page itself |
 | `bind="a,b"` | fields of the selected row to send, each under its own name. A field the row lacks is not sent |
 | `data-*` | fixed fields to send, the `data-` prefix stripped. They go before the fields of `bind` |
 | `event="x"` | with `mode="event"`: the name of the event (default `row-action`) |
@@ -3813,6 +3813,7 @@ shows the answer in a lightbox. *Ctrl+E* posts `from=list` and `id` to
 | `navigate` | posts the fields to `url` as a form: the browser goes to the answer |
 | `dialog`   | posts the fields to `url` and shows the answer in a `<closure-lightbox>` made for it, removed when it closes |
 | `refresh`  | posts the fields to `url` and then reloads the grid (`refresh()`) |
+| `refresh-row` | posts the fields to `url` and then asks the server again for the row it acted on: that row changes in place and the grid stays where it is — see *Refreshing one row from the server* |
 | `event`    | sends nothing: dispatches a bubbling event with `detail: { action, row, params }` — `row` is the selected row, `params` the fields (`data-*` and `bind`), `action` the value of `data-action` |
 
 **Writing a key.** A key is written as the browser names it (`Enter`,
@@ -3964,6 +3965,60 @@ detail grid fed by `detail-rows`, show the new data. An inline grid can have a
 To do this when the user **comes back from another window** (an edit opened
 with a `target`), mark the action `return-refresh` inside a
 `<closure-row-viewer>` — see there — or inside the `<grid-card>` of the grid.
+
+### An action that saves and stays in place
+
+An action of the grid does it by itself with `mode="refresh-row"`, on a
+`<grid-key>`, a cell button, an item of an action menu or a footer button.
+The action posts its fields to `url`, as `mode="refresh"` does, and when
+that request is answered the grid asks the server for the row again. It is
+the way to mark rows one after another, with a button or with the space bar,
+without the list moving:
+
+```html
+<closure-data-grid id="ordersGrid" page-size="10">
+  <grid-col name="number" label="Order"></grid-col>
+  <grid-col name="served" label="Served"></grid-col>
+  <grid-col label="" type="btn">
+    <closure-btn mode="refresh-row" url="/orders/serve" bind="id">Serve</closure-btn>
+  </grid-col>
+  <grid-key key="space" mode="refresh-row" url="/orders/serve" bind="id"></grid-key>
+
+  <query-definition url="/orders/page"></query-definition>
+  <query-definition name="single-row" url="/orders/one">
+    <query-param name="id" bind="row.id"></query-param>
+  </query-definition>
+</closure-data-grid>
+```
+
+The button of a row, or the space bar on the current row, posts `id` to
+`/orders/serve`. Then the grid posts `id` to `/orders/one` and paints what
+comes back in that row.
+
+- The row asked for is the one the action was launched on, also when
+  another row is the current one by the time the request is answered. Two
+  rows marked one after the other end each with its own answer, whatever
+  the order the answers come in.
+- The answer does not move the grid: its page and its current row stay, no
+  `row-select` and no `row-focus` is said, and the list is not asked for
+  again. The row changes in place (`row-update`), or leaves the list when
+  the answer says `remove`, as in the table above.
+- An HTTP status of error in the answer to the action does not stop it: the
+  row is asked for all the same, and shows what the server has. An action
+  that gets no answer (the network failed) asks for nothing, and says so in
+  the console (`console.error`).
+- A grid with no `single-row` query sends the action and cannot ask for the
+  row: it says so in the console (`console.warn`).
+- With no row selected only the `data-*` are sent, as in every mode, and
+  there is no row to ask for.
+- In a detail grid fed by `detail-rows` the row asked for is the row of its
+  master: the unit that comes from the server, as with `return-refresh`.
+
+> **Note — the `refresh-row` event is another thing.** The grid also attends
+> an event named `refresh-row` (see *Refreshing after an edit*): it paints
+> the selected row with the data the event carries, and asks the server for
+> nothing. `mode="refresh-row"` sends the action and then asks the server
+> for the row.
 
 ## Card rows
 

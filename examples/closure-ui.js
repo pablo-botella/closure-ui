@@ -8565,6 +8565,21 @@ class ClosureDataGrid extends HTMLElement {
         .catch(err => console.error('refresh fetch error:', err));
         break;
       }
+      case 'refresh-row': {
+        // The action that saves and stays in place. The row asked for again
+        // is the one the action was launched on, whatever row is the current
+        // one when the request is answered
+        const askAgain = this._rowAsker(row);
+        fetch(url, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams(params).toString(),
+        })
+        .then(askAgain)
+        .catch(err => console.error('refresh-row fetch error:', err));
+        break;
+      }
       case 'event': {
         const dest = targetId ? document.getElementById(targetId) : this;
         const eventName = actionDef.eventName || 'row-action';
@@ -8581,6 +8596,27 @@ class ClosureDataGrid extends HTMLElement {
         // does nothing without a word
         console.warn('closure-data-grid: unknown mode "' + mode + '"');
     }
+  }
+
+  // ---
+  // For mode="refresh-row": gives the function that asks the server again
+  // for the row an action was launched on. Rows bundled in the row of a
+  // master cannot be asked for alone: there the row is the one the master
+  // had when the action was launched, the rule of expectReturn().
+  _rowAsker(row) {
+    const bundled = !!(this._detailRows && this._masterGrid());
+    if (bundled) row = this._masterRow;
+    return () => {
+      if (!row) return; // launched with no row: there is none to ask for
+      const grid = bundled ? this._masterGrid() : this;
+      if (!grid || typeof grid.refreshRow !== 'function') return;
+      if (!grid._singleRowDef || !grid._singleRowDef.url) {
+        console.warn('closure-data-grid: mode="refresh-row" cannot ask for the row: ' +
+          (grid.id ? '#' + grid.id : 'the grid') + ' has no <query-definition name="single-row"> to ask with');
+        return;
+      }
+      grid.refreshRow(row);
+    };
   }
 
   // ---
