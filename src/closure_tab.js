@@ -12,7 +12,7 @@ parent bar uses to paint its trigger button.
 | `name="x"`            | tab identifier (used by `select(name)`) |
 | `label="x"`           | button text |
 | `icon="x"`            | button icon (prepended to label) |
-| `disabled`            | tab cannot be selected |
+| `disabled`            | the tab is not activated, neither by a click nor by `select()` |
 | `hidden`              | tab button hidden (panel hidden too) |
 | `toggle="enable"`     | adds a checkbox to the button; panel starts disabled, check to enable |
 | `toggle="disable"`    | adds a checkbox to the button; panel starts enabled, check to disable |
@@ -39,8 +39,8 @@ The parent bar listens to attribute changes (`hidden`, `disabled`,
 
 > **Note:** disabling a `closure-tab` does **not** dispatch
 > `tab-change` if it was active — the bar will refuse to select the
-> disabled tab on subsequent clicks but the panel stays in its current
-> visibility state until the user picks another tab.
+> disabled tab from then on, by a click or by `select()`, but the panel
+> stays in its current visibility state until the user picks another tab.
 
 > **Note:** `toggled-off` (the attribute set when the toggle is off)
 > hides every direct child except `<input type="hidden">` so the panel

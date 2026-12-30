@@ -5148,7 +5148,7 @@ tab) an optional enable/disable toggle, nothing more.
 
 | Attribute | Description |
 |---|---|
-| `active="name"` | initially active tab (default: first tab) |
+| `active="name"` | the tab the bar starts on. Without it, or when it names a tab that is `disabled`: the first tab that is neither `hidden` nor `disabled` — none, when there is no such tab |
 | `closure-ui-flush="forced"` | added to a page already loaded, start as soon as the script that added it ends instead of in the next frame — needed in a view that may be hidden. Also read from any element that contains it; see *Helpers* |
 
 ## Children
@@ -5160,7 +5160,7 @@ attributes).
 
 | Method | Description |
 |---|---|
-| `select(name)` | activate the tab with that `name`; no-op if no match |
+| `select(name)` | activate the tab with that `name`. It does nothing when no tab has that name, or when that tab is `disabled` |
 | `getActive()`  | returns the `name` of the currently active tab (or `""`) |
 
 ## Events
@@ -5211,8 +5211,9 @@ fired when the user re-clicks the already-active tab.
 
 > **Note:** when the active tab becomes `hidden` — through `show-source`,
 > or the attribute set by the page or by a response — the bar advances the
-> selection to the first tab still visible (`tab-change` fires). A hidden
-> tab never shows its panel.
+> selection to the first tab that is visible and not `disabled`
+> (`tab-change` fires); when there is none, no tab is left active. A
+> hidden tab never shows its panel.
 
 > **Note:** the active panel ships with a default frame — padding,
 > a border matching the bar (`--border`) and a `--tab-bg-active`
@@ -5234,7 +5235,7 @@ parent bar uses to paint its trigger button.
 | `name="x"`            | tab identifier (used by `select(name)`) |
 | `label="x"`           | button text |
 | `icon="x"`            | button icon (prepended to label) |
-| `disabled`            | tab cannot be selected |
+| `disabled`            | the tab is not activated, neither by a click nor by `select()` |
 | `hidden`              | tab button hidden (panel hidden too) |
 | `toggle="enable"`     | adds a checkbox to the button; panel starts disabled, check to enable |
 | `toggle="disable"`    | adds a checkbox to the button; panel starts enabled, check to disable |
@@ -5261,8 +5262,8 @@ The parent bar listens to attribute changes (`hidden`, `disabled`,
 
 > **Note:** disabling a `closure-tab` does **not** dispatch
 > `tab-change` if it was active — the bar will refuse to select the
-> disabled tab on subsequent clicks but the panel stays in its current
-> visibility state until the user picks another tab.
+> disabled tab from then on, by a click or by `select()`, but the panel
+> stays in its current visibility state until the user picks another tab.
 
 > **Note:** `toggled-off` (the attribute set when the toggle is off)
 > hides every direct child except `<input type="hidden">` so the panel

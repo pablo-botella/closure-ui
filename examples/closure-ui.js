@@ -10208,10 +10208,14 @@ class ClosureTabBar extends HTMLElement {
 
     this._syncButtons();
 
-    // Activate initial tab
+    // Activate the initial tab: the one `active` names. Without it, or when
+    // it names a disabled one, the bar chooses by itself (_firstFree)
     var active = this.getAttribute('active');
-    var tabs = this._getTabs();
-    if (!active && tabs.length > 0) active = tabs[0].getAttribute('name');
+    var named = active ? this._getTabByName(active) : null;
+    if (!active || (named && named.hasAttribute('disabled'))) {
+      var first = this._firstFree();
+      active = first ? first.getAttribute('name') : '';
+    }
     if (active) this.select(active);
 
     // Delegate clicks
@@ -10280,26 +10284,31 @@ class ClosureTabBar extends HTMLElement {
   _hiddenChanged(tab) {
     if (!tab.hasAttribute('hidden')) {
       // If nothing is active (e.g. every tab had been hidden), adopt the
-      // reappearing one so it actually selects + fires tab-change.
+      // reappearing one so it actually selects + fires tab-change. A
+      // disabled one is not adopted: select() does not activate it.
       var any = this._getTabs().some(function(t) { return t.hasAttribute('active'); });
       if (!any) this.select(tab.getAttribute('name'));
     } else {
-      // If this tab was active, hand off to the first still-visible tab.
+      // If this tab was active, hand off to the tab the bar chooses by
+      // itself (_firstFree).
       if (tab.hasAttribute('active')) {
-        var tabs = this._getTabs();
-        var next = null;
-        for (var i = 0; i < tabs.length; i++) {
-          if (!tabs[i].hasAttribute('hidden')) { next = tabs[i]; break; }
-        }
-        if (next) {
-          this.select(next.getAttribute('name'));
-        } else {
-          // All tabs hidden — drop the active flag so it isn't stuck on a
-          // hidden tab (which would zombie the bar once tabs reappear).
-          tab.removeAttribute('active');
-        }
+        var next = this._firstFree();
+        if (next) this.select(next.getAttribute('name'));
+        // No tab to hand off to — drop the active flag so it isn't stuck on
+        // a hidden tab (which would zombie the bar once tabs reappear).
+        if (tab.hasAttribute('active')) tab.removeAttribute('active');
       }
     }
+  }
+
+  // The tab the bar chooses by itself — at the start, and when the active
+  // one is hidden: the first that is neither hidden nor disabled
+  _firstFree() {
+    var tabs = this._getTabs();
+    for (var i = 0; i < tabs.length; i++) {
+      if (!tabs[i].hasAttribute('hidden') && !tabs[i].hasAttribute('disabled')) return tabs[i];
+    }
+    return null;
   }
 
   _getTabByName(name) {
@@ -10369,9 +10378,11 @@ class ClosureTabBar extends HTMLElement {
     var tabs = this._getTabs();
     var prev = this.getActive();
 
-    // No-op when nothing matches — don't deactivate the current tab
-    var found = tabs.some(function(tab) { return tab.getAttribute('name') === name; });
-    if (!found) return;
+    // No-op when nothing matches — don't deactivate the current tab. Nor is
+    // a disabled tab activated, whoever asks for it: the page, the start of
+    // the bar, or the bar itself when a tab is hidden or comes back
+    var target = this._getTabByName(name);
+    if (!target || target.hasAttribute('disabled')) return;
 
     tabs.forEach(function(tab) {
       if (tab.getAttribute('name') === name) {
