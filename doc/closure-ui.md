@@ -592,6 +592,31 @@ injected by buttons, with the live storage and event log.
 > **before** the event of an earlier one: every directive first, in order,
 > and then the events, in order, when the load ends. Nothing is put off
 > for a signal that arrives later, or with the bundle in `<head>`.
+>
+> Two signals written in the page, with a listener registered before them
+> and `sessionStorage.basket = "3 tomatoes"`:
+>
+> ```html
+> <script>
+>   document.addEventListener('basket-ready', () => {
+>     console.log(sessionStorage.getItem('basket'));
+>   });
+> </script>
+>
+> <signal-event name="basket-ready"></signal-event>
+> <signal-event type="session-storage-clear" key="basket"></signal-event>
+> ```
+>
+> - With the bundle in `<head>` the listener logs `3 tomatoes`: the event
+>   of the first signal is dispatched before the browser reaches the
+>   second.
+> - With the bundle at the end of `<body>`, or with `defer`, it logs
+>   `null`: the directive of the second signal ran while the bundle was
+>   loading, and the event of the first was dispatched when the load ended.
+>
+> So as not to depend on where the bundle is loaded, a listener must not
+> count on a directive written below its signal not having run yet. One
+> written above it has run in both cases.
 
 > **Note:** by default the event is dispatched on `document` — the emitter
 > need not know who listens (the point of the pub/sub split), and a scoped

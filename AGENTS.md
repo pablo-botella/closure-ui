@@ -352,6 +352,31 @@ injected by buttons, with the live storage and event log.
 > **before** the event of an earlier one: every directive first, in order,
 > and then the events, in order, when the load ends. Nothing is put off
 > for a signal that arrives later, or with the bundle in `<head>`.
+>
+> Two signals written in the page, with a listener registered before them
+> and `sessionStorage.basket = "3 tomatoes"`:
+>
+> ```html
+> <script>
+>   document.addEventListener('basket-ready', () => {
+>     console.log(sessionStorage.getItem('basket'));
+>   });
+> </script>
+>
+> <signal-event name="basket-ready"></signal-event>
+> <signal-event type="session-storage-clear" key="basket"></signal-event>
+> ```
+>
+> - With the bundle in `<head>` the listener logs `3 tomatoes`: the event
+>   of the first signal is dispatched before the browser reaches the
+>   second.
+> - With the bundle at the end of `<body>`, or with `defer`, it logs
+>   `null`: the directive of the second signal ran while the bundle was
+>   loading, and the event of the first was dispatched when the load ended.
+>
+> So as not to depend on where the bundle is loaded, a listener must not
+> count on a directive written below its signal not having run yet. One
+> written above it has run in both cases.
 
 > **Note:** by default the event is dispatched on `document` — the emitter
 > need not know who listens (the point of the pub/sub split), and a scoped
@@ -5701,7 +5726,7 @@ Two ways to get the bundle:
 
 ## Usage
 
-Include the bundled script in your page:
+Include the bundled script in the `<head>` of your page:
 
 ```html
 <script src="release/closure-ui.min.js"></script>
@@ -5726,3 +5751,26 @@ Then use any of the elements:
 
 Full per-component documentation (attributes, events, CSS variables,
 examples) is generated into [`release/closure-ui.md`](release/closure-ui.md).
+
+### Where the script tag goes
+
+The place for it is `<head>`, as a plain `<script src>`: the components
+are defined before the browser reads the page, so each element is a
+component from the moment the browser reaches it, in document order.
+
+The bundle also works at the end of `<body>`, or with `defer`. What
+changes there is that the elements written in the page become components
+when the bundle is loaded, instead of as the page is read:
+
+- Until then the browser does not know them, and lays out what is written
+  inside them as plain content: the default text of a `<closure-bind>`,
+  the rows and the `<on-no-results>` message written in a
+  `<closure-data-grid>`.
+- They become components one component at a time, in the order the bundle
+  defines them — every `<signal-event>` of the page, then every
+  `<closure-bind>`, and so on — not in document order.
+- A `<signal-event>` written in the page runs its directive at once and
+  dispatches its event when the bundle has ended loading, so the directive
+  of a signal written further down the page runs before the event of an
+  earlier one. See the note *a signal that is in the page before the
+  bundle*, under `<signal-event>` in the component documentation.
