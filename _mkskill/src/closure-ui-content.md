@@ -1420,6 +1420,34 @@ written inside this one: this closure does not gather it. The closure it
 names gathers it wherever it is written: outside that closure, or inside a
 closure within it.
 
+The closure a form names takes its **submit** too — Enter in a field, a
+submit button — wherever the form is written: outside every closure, or
+inside another one. It runs its template with it, as it does for a form
+written inside, and the closure the form is written in leaves it alone:
+neither its template nor its `capture-inner-content` acts on it.
+
+```html
+<target-closure name="recipe" group-behavior="combine-sections">
+  <closure-template send-behavior="fetch">
+    <template-url url="/recipes/save"></template-url>
+    <template-section standalone-inputs></template-section>
+  </closure-template>
+  <closure-btn>Save</closure-btn>
+</target-closure>
+
+<form closure="recipe">
+  <input name="title" value="Tomato soup">
+</form>
+```
+
+Enter in the field posts `title=Tomato soup` to `/recipes/save`, the
+request *Save* sends: the browser does not send the form.
+
+When the closure it names cannot take it — no closure of that name is in
+the page, or it has no `<closure-template>` — no other closure runs a
+template with it: the browser sends the form, unless the closure it is
+written in captures it (`capture-inner-content`).
+
 ### Observable dirty-state attributes
 
 Place on **any** descendant of a closure:

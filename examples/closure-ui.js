@@ -2179,6 +2179,9 @@ class TargetClosure extends HTMLElement {
       // may be called `closest`, `getAttribute`… and shadow that member
       var form = e.target;
       if (closureEl.closest(form, 'target-closure') !== this) return;
+      // A form that names another closure is that one's, also for its
+      // submit: when that closure can take it, this one leaves it alone
+      if (TargetClosure._namedBy(form)) return;
 
       // Only forms that opt in with the `closure` attribute are routed
       // to a template; `closure="name"` must match this closure's name
@@ -2328,6 +2331,26 @@ class TargetClosure extends HTMLElement {
       console.warn('target-closure: no <closure-template name="' + name + '"> in this closure — the first template runs instead');
     }
     return all[0];
+  }
+
+  // ---
+  // The closure that takes the submit of a form that names it —
+  // <form closure="name"> — and is not written inside it: the first closure
+  // of that name in the page that has a template to run it with. null when
+  // there is none: the form stays with the closure it is written in, or
+  // with the browser. A form written inside a closure of that name is that
+  // one's, by its own submit handler: null too.
+  static _namedBy(form) {
+    // closureEl: a control of the form may shadow these members
+    var name = closureEl.attr(form, 'closure');
+    if (!name) return null;
+    var inner = closureEl.closest(form, 'target-closure');
+    if (inner && inner.getAttribute('name') === name) return null;
+    var all = document.querySelectorAll('target-closure');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getAttribute('name') === name && all[i]._findTemplate && all[i]._findTemplate('')) return all[i];
+    }
+    return null;
   }
 
   _collectForms() {
@@ -2548,6 +2571,21 @@ class TargetClosure extends HTMLElement {
 }
 
 customElements.define('target-closure', TargetClosure);
+
+// A form that names a closure is that closure's also for its own submit
+// (Enter in a field, a submit button), wherever it is written: outside every
+// closure, where no closure hears it, or inside another one, which leaves it
+// alone. The closure it names runs its template with it, as it does for a
+// form written inside. The closures are looked for when the form is sent: one
+// that is not in the page takes nothing.
+document.addEventListener('submit', function(e) {
+  var form = e.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  var closure = TargetClosure._namedBy(form);
+  if (!closure) return;
+  e.preventDefault();
+  closure._findTemplate('').execute('', closure._collectForms(), form);
+});
 
 
 class ClosureTemplate extends HTMLElement {
