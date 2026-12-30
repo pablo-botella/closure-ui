@@ -3932,7 +3932,7 @@ stands for a double click on a row, which selects that row first.
 | Method | Description |
 |---|---|
 | `refresh(opts)`        | reload the **data** (`opts.goto = "<id>"` to scroll to a specific row after refresh). The definitions — columns, row key, keyboard shortcuts, layout, queries, card, footer buttons — are not read again: see *Changing the definitions* |
-| `updateRow(data)`      | re-render the **selected** row in place from `data` (merged onto it) — no reload; no-op if nothing is selected |
+| `updateRow(data)`      | re-render the **selected** row in place from `data` (merged onto it) — no reload; no-op if nothing is selected. The row stays in the list — see *A row changed in place stays in the list* |
 | `refreshRow(row)`      | ask the server for one row with the `single-row` query and put the answer in its place; with no argument, the selected row — see *Refreshing one row from the server* |
 | `expectReturn(mode, row)` | an action that opens another window was launched for `row`: when this window gets the user back, `refreshRow(row)` (`mode` `"row"`) or the page asked for again in place (`"all"`). A `<closure-row-viewer>` calls it for its `return-refresh` children |
 | `reset()`              | with `auto-fit="grow"`: forget the widths the columns keep and fit them to the rows on screen — see *Column sizing*. It asks for no rows and moves no row |
@@ -3947,7 +3947,7 @@ stands for a double click on a row, which selects that row first.
 | `row-update` | yes | `{ row, index }` — the data of a row changed in place (`updateRow`, `refreshRow`); `row` is the same object as before |
 | `filter-change` (handled, not fired) | — | accepted from a paired `<closure-filter-bar>` |
 | `refresh` (handled, not fired) | — | reloads the grid; `detail` is passed to `refresh()` (e.g. `goto`). Fired *at* the grid by id (`dispatch-event` / `signal-event`) |
-| `refresh-row` (handled, not fired) | — | re-renders the **selected** row from `detail` (a `data-row` JSON string, or the `data-*` fields). Ignores events bubbling from children |
+| `refresh-row` (handled, not fired) | — | re-renders the **selected** row from `detail` (a `data-row` JSON string, or the `data-*` fields). Ignores events bubbling from children. The row stays in the list — see *A row changed in place stays in the list* |
 
 ## Changing the definitions
 
@@ -4111,6 +4111,73 @@ comes back in that row.
 > the selected row with the data the event carries, and asks the server for
 > nothing. `mode="refresh-row"` sends the action and then asks the server
 > for the row.
+
+### A row changed in place stays in the list
+
+A row changed in place stays where it is, with its new data, and the grid
+says `row-update`. That is what `updateRow()` and the `refresh-row` event
+do, and what `refreshRow()` and an action with `mode="refresh-row"` do when
+the answer brings the row. The row stays also when its new data no longer
+pass the filter the grid applies by itself (`filter="local"`): the user sees
+the result of what they have just done.
+
+```html
+<closure-filter-bar target="orders">
+  <filter-field name="status" label="Status" options="open,served" default="open"></filter-field>
+</closure-filter-bar>
+
+<closure-data-grid id="orders" page-size="10">
+  <grid-col name="number" label="Order"></grid-col>
+  <grid-col name="status" label="Status"></grid-col>
+  <grid-col label="" type="btn">
+    <closure-btn mode="refresh-row" url="/orders/serve" bind="id">Serve</closure-btn>
+  </grid-col>
+  <query-definition name="single-row" url="/orders/one">
+    <query-param name="id" bind="row.id"></query-param>
+    <query-param name="status" bind="filter.status"></query-param>
+  </query-definition>
+
+  <g-row><g-col name="id">7</g-col><g-col name="number">1007</g-col><g-col name="status">open</g-col></g-row>
+  <g-row><g-col name="id">8</g-col><g-col name="number">1008</g-col><g-col name="status">open</g-col></g-row>
+  <g-row><g-col name="id">9</g-col><g-col name="number">1009</g-col><g-col name="status">served</g-col></g-row>
+</closure-data-grid>
+```
+
+The grid shows the two open orders. *Serve* on order 1007 posts `id=7` to
+`/orders/serve`, and then `id=7` and `status=open` to `/orders/one`. When
+the answer is the row, now `served`, order 1007 stays in the list with its
+new status.
+
+The grid filters its rows again, and the row leaves if it does not pass the
+filter then:
+
+- at the next `filter-change` — Apply, the × of a chip, a preset,
+  `setValues()` — also when the filter is the one it was;
+- when another row leaves the list (`remove`);
+- in a detail grid, when its master goes to another row or the row of its
+  master is changed in place.
+
+It does not leave when the rows are only painted again: at `refresh()` — a
+grid whose rows are written in the page has nobody to ask —, when the grid
+goes to another page and comes back, or when another row is changed in
+place.
+
+To take the row out at once, the answer of the `single-row` query says
+`remove` instead of bringing the row. In the example that query tells the
+server the filter (`status=open`), so the server knows that an order it
+has just served no longer belongs to what the grid shows: when it answers
+`{"result":{"remove":true}}`, order 1007 leaves the list at once.
+
+Where the server filters (`filter="fetch"`) it is the server that says
+whether the row goes. The row changed in place stays, with its new data,
+until the grid asks for its rows again — another page, `refresh()`, a
+`filter-change` — and then the grid shows what the server answers.
+
+> **Note — a detail fed by `detail-rows`.** There `mode="refresh-row"` asks
+> for the row of the master, and the detail reads its rows again from the
+> answer, with its filter: a row of the detail whose new data no longer pass
+> the filter leaves at once. A `remove` in that answer is for the row of
+> the master.
 
 ## Card rows
 
