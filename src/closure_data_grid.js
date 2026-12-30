@@ -148,6 +148,22 @@ a `<closure-filter-bar>`, or another row of its master:
 | `local`    | filters the rows it has; nothing is asked. The default of a grid with no `<query-definition>` |
 | `navigate` | sends the fields of the query to its `url` as a form: the browser goes to the answer, in the window of `target` |
 
+A grid **starts** with the filter that is applied in the bar that points at
+it — the `default` of its fields, or what was applied in it last — if that
+bar is in the page when the grid starts. Nothing changes then, so nothing
+of the table above happens: no `filter-change` is dispatched and the grid
+does not navigate. The filter is in the first load:
+
+| `filter` | At the start |
+|---|---|
+| `fetch`, `navigate` | the server filters: the first request of the grid carries the `filter.<field>` fields |
+| `local`    | the grid filters: its first paint has only the rows the filter leaves, and the first `row-select` and `row-focus` are for the first of them |
+
+A grid with `filter="navigate"` asks for its first page as any grid with a
+`<query-definition>` does: what navigates is a change of the filter. A bar
+that comes to the page after the grid has started is not looked at — see
+*the filter a grid starts with* in `<closure-filter-bar>`.
+
 ## Sizing attributes
 
 | Attribute | Description |
@@ -935,6 +951,9 @@ are measured at every page and nothing is kept.
 > within it (their sum is the row; `offset` alone may carry it whole). It is
 > applied once, when the grid first renders. The absolute index of a row is
 > `detail.index` of `row-select`, so a page can keep it and write it back.
+> A grid that starts with a filter — the one its bar has applied — counts
+> the index over the rows the filter leaves: the list `detail.index` counts
+> over.
 >
 > ```html
 > <closure-data-grid id="users" page-size="20">
@@ -945,8 +964,9 @@ are measured at every page and nothing is kept.
 > ```
 
 > **Note:** dynamic mode merges the live filter values from any paired
-> `<closure-filter-bar>` into the request. Filter changes auto-call
-> `refresh()` (resetting to page 1).
+> `<closure-filter-bar>` into the request, the first one included: a grid
+> starts with the filter its bar has applied — see *The `filter`
+> attribute*. Filter changes auto-call `refresh()` (resetting to page 1).
 >
 > A filter with no value is no filter: an empty text, or an empty list (a
 > checkbox field with nothing chosen), leaves out no row, and its
@@ -1117,7 +1137,14 @@ class ClosureDataGrid extends HTMLElement {
     // row it moved to without saying row-select yet (see _selectRow)
     this._navKey = '';
     this._owedSelect = null;
-    this._filters = {};
+    // The filter the grid starts with: the one its bar has applied. Where
+    // the server filters (`fetch`, `navigate`) the first request carries it.
+    // A grid that asks for all its rows and filters them by itself asks as it
+    // always has, with no filter, and applies it to what comes.
+    const startFilter = this._startFilter();
+    const filterMode = this.getAttribute('filter') || (this._isDynamic ? 'fetch' : 'local');
+    const filtersItself = this._isStaticByRequest && filterMode !== 'fetch' && filterMode !== 'navigate';
+    this._filters = filtersItself ? {} : startFilter;
     this._ROW_H = 34;
 
     if (this._isDynamic) {
@@ -1132,6 +1159,8 @@ class ClosureDataGrid extends HTMLElement {
       this._total = 0;
       this._build();
       if (!this._detailOf) this._fetchStatic();
+      // The request of the start has gone: the filter is for its answer
+      if (filtersItself) this._filters = { ...startFilter, ...this._filters };
     } else {
       this._readInlineData();
       this._build();
@@ -1254,13 +1283,29 @@ class ClosureDataGrid extends HTMLElement {
       const at = (parseInt(meta.getAttribute('offset'), 10) || 0) + (parseInt(meta.getAttribute('select-index'), 10) || 0);
       if (at > 0) this._startAt = at;
     }
-    this._filters = {};
     if (this._detailOf && this._detailKey) {
       this._rows = [];
       this._total = 0;
     } else {
       this._applyFilters();
     }
+  }
+
+  // ---
+  // The filter a grid starts with: the one applied in the bar that points
+  // at it (`target`), if that bar is in the page now — its `default` values,
+  // or what was applied in it last. Nobody says `filter-change` for it: the
+  // first load already has it. A bar that has not built itself yet tells it
+  // all the same (ClosureFilterBar.applied). Of several bars for the grid,
+  // the last one in the page: a `filter-change` of any of them replaces the
+  // whole filter, so the grid never has the filter of two.
+  _startFilter() {
+    let filter = {};
+    if (!this.id) return filter;
+    document.querySelectorAll('closure-filter-bar').forEach(bar => {
+      if (bar.getAttribute('target') === this.id) filter = ClosureFilterBar.applied(bar);
+    });
+    return filter;
   }
 
   // ---

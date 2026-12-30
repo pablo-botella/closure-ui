@@ -3336,7 +3336,7 @@ that to a `<closure-data-grid>` (or your own fetch) to actually reload.
 | `map-data-id="id"` | populate options from a `<data-map>` (map-item: `value` / `label`) |
 | `no-all`           | take the "All" option out of the list of a `select`, and nothing more: the field can still have nothing applied — see *Behaviour* |
 | `placeholder="x"`  | placeholder for `type="text"` inputs (default `Search…`) |
-| `default="x"`      | initial value seeded into the field on first build (opt-in; overridden by a programmatic `setValues()`) |
+| `default="x"`      | the value the field has applied from the start: its chip shows it, and the grid the bar points at starts with it — see *Behaviour*. A programmatic `setValues()` replaces it |
 
 ### `<filter-preset>`
 
@@ -3428,6 +3428,42 @@ chip.
 > shows it with no option chosen, and Apply applies nothing to it. Once an
 > option is applied, the way back to nothing is the × of its chip or a
 > `clear` preset: the dialog offers no "All" to choose.
+
+> **Note — the filter a grid starts with.** A grid starts with the filter
+> that is applied in the bar that points at it (`target`): the `default` of
+> its fields in a bar that is new, or what was applied in it last — what
+> the chips show. So a `default` filters from the first load, and a new
+> grid put in the place of another one starts with the filter the bar has.
+> It holds however the page loads, and whichever of the two is written
+> first.
+>
+> ```html
+> <closure-filter-bar target="orders">
+>   <filter-field name="status" label="Status" options="open,served,paid" default="open"></filter-field>
+> </closure-filter-bar>
+>
+> <closure-data-grid id="orders" page-size="10">
+>   <grid-col name="number" label="Order"></grid-col>
+>   <query-definition url="/orders/page">
+>     <query-param name="status" bind="filter.status"></query-param>
+>   </query-definition>
+> </closure-data-grid>
+> ```
+>
+> The bar shows the chip *Status: open*, and the first request of the grid
+> carries `status=open`.
+>
+> Who filters is said by the `filter` attribute of the grid. Where the
+> server does — `fetch`, `navigate` — the first request of the grid
+> carries the `filter.<field>` fields. Where the grid does — `local` — its
+> first paint has only the rows the filter leaves. Nothing else happens at
+> the start, in any of them: the bar dispatches no `filter-change` and the
+> grid does not navigate.
+>
+> The grid looks at its bar when it starts, and only then. A bar that
+> comes to the page after its grid has started shows its `default` in a
+> chip, and the grid goes on with no filter until the bar dispatches a
+> `filter-change`: Apply, the × of a chip, a preset, `setValues()`.
 
 ---
 
@@ -3579,6 +3615,22 @@ a `<closure-filter-bar>`, or another row of its master:
 | `fetch`    | asks the server again, from the first page, with the new values in the `filter.<field>` fields. The default of a grid with a `<query-definition>` |
 | `local`    | filters the rows it has; nothing is asked. The default of a grid with no `<query-definition>` |
 | `navigate` | sends the fields of the query to its `url` as a form: the browser goes to the answer, in the window of `target` |
+
+A grid **starts** with the filter that is applied in the bar that points at
+it — the `default` of its fields, or what was applied in it last — if that
+bar is in the page when the grid starts. Nothing changes then, so nothing
+of the table above happens: no `filter-change` is dispatched and the grid
+does not navigate. The filter is in the first load:
+
+| `filter` | At the start |
+|---|---|
+| `fetch`, `navigate` | the server filters: the first request of the grid carries the `filter.<field>` fields |
+| `local`    | the grid filters: its first paint has only the rows the filter leaves, and the first `row-select` and `row-focus` are for the first of them |
+
+A grid with `filter="navigate"` asks for its first page as any grid with a
+`<query-definition>` does: what navigates is a change of the filter. A bar
+that comes to the page after the grid has started is not looked at — see
+*the filter a grid starts with* in `<closure-filter-bar>`.
 
 ## Sizing attributes
 
@@ -4367,6 +4419,9 @@ are measured at every page and nothing is kept.
 > within it (their sum is the row; `offset` alone may carry it whole). It is
 > applied once, when the grid first renders. The absolute index of a row is
 > `detail.index` of `row-select`, so a page can keep it and write it back.
+> A grid that starts with a filter — the one its bar has applied — counts
+> the index over the rows the filter leaves: the list `detail.index` counts
+> over.
 >
 > ```html
 > <closure-data-grid id="users" page-size="20">
@@ -4377,8 +4432,9 @@ are measured at every page and nothing is kept.
 > ```
 
 > **Note:** dynamic mode merges the live filter values from any paired
-> `<closure-filter-bar>` into the request. Filter changes auto-call
-> `refresh()` (resetting to page 1).
+> `<closure-filter-bar>` into the request, the first one included: a grid
+> starts with the filter its bar has applied — see *The `filter`
+> attribute*. Filter changes auto-call `refresh()` (resetting to page 1).
 >
 > A filter with no value is no filter: an empty text, or an empty list (a
 > checkbox field with nothing chosen), leaves out no row, and its

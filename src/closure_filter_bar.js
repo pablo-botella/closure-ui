@@ -39,7 +39,7 @@ that to a `<closure-data-grid>` (or your own fetch) to actually reload.
 | `map-data-id="id"` | populate options from a `<data-map>` (map-item: `value` / `label`) |
 | `no-all`           | take the "All" option out of the list of a `select`, and nothing more: the field can still have nothing applied — see *Behaviour* |
 | `placeholder="x"`  | placeholder for `type="text"` inputs (default `Search…`) |
-| `default="x"`      | initial value seeded into the field on first build (opt-in; overridden by a programmatic `setValues()`) |
+| `default="x"`      | the value the field has applied from the start: its chip shows it, and the grid the bar points at starts with it — see *Behaviour*. A programmatic `setValues()` replaces it |
 
 ### `<filter-preset>`
 
@@ -131,6 +131,42 @@ chip.
 > shows it with no option chosen, and Apply applies nothing to it. Once an
 > option is applied, the way back to nothing is the × of its chip or a
 > `clear` preset: the dialog offers no "All" to choose.
+
+> **Note — the filter a grid starts with.** A grid starts with the filter
+> that is applied in the bar that points at it (`target`): the `default` of
+> its fields in a bar that is new, or what was applied in it last — what
+> the chips show. So a `default` filters from the first load, and a new
+> grid put in the place of another one starts with the filter the bar has.
+> It holds however the page loads, and whichever of the two is written
+> first.
+>
+> ```html
+> <closure-filter-bar target="orders">
+>   <filter-field name="status" label="Status" options="open,served,paid" default="open"></filter-field>
+> </closure-filter-bar>
+>
+> <closure-data-grid id="orders" page-size="10">
+>   <grid-col name="number" label="Order"></grid-col>
+>   <query-definition url="/orders/page">
+>     <query-param name="status" bind="filter.status"></query-param>
+>   </query-definition>
+> </closure-data-grid>
+> ```
+>
+> The bar shows the chip *Status: open*, and the first request of the grid
+> carries `status=open`.
+>
+> Who filters is said by the `filter` attribute of the grid. Where the
+> server does — `fetch`, `navigate` — the first request of the grid
+> carries the `filter.<field>` fields. Where the grid does — `local` — its
+> first paint has only the rows the filter leaves. Nothing else happens at
+> the start, in any of them: the bar dispatches no `filter-change` and the
+> grid does not navigate.
+>
+> The grid looks at its bar when it starts, and only then. A bar that
+> comes to the page after its grid has started shows its `default` in a
+> chip, and the grid goes on with no filter until the bar dispatches a
+> `filter-change`: Apply, the × of a chip, a preset, `setValues()`.
 
 ---
 %%>*/
@@ -470,6 +506,27 @@ class ClosureFilterBar extends HTMLElement {
   }
 
   get values() { return this._normalizedValues(); }
+
+  // The filter a bar has applied — what its chips show — as the detail of
+  // `filter-change` carries it. It is for whoever starts while the bar is in
+  // the page and has to start with that filter: a grid. A bar that has not
+  // built itself yet gives what it will be built with: the `default` of its
+  // fields, or what setValues() was given meanwhile. `el` need not be
+  // upgraded: a grid that starts before its bar, in a fragment put into the
+  // page, finds it so.
+  static applied(el) {
+    if (el._fields) return el.values;
+    const given = el._pendingValues || null;
+    const out = {};
+    el.querySelectorAll('filter-field').forEach(f => {
+      const name = f.getAttribute('name');
+      // setValues() leaves with nothing the fields it does not name
+      const v = given ? (given[name] !== undefined ? String(given[name]) : '') : (f.getAttribute('default') || '');
+      if ((f.getAttribute('type') || 'select') === 'checkbox') out[name] = v !== '' ? v.split(',') : [];
+      else if (v !== '' || given) out[name] = v;
+    });
+    return out;
+  }
 
   // Leaves an input of the dialog with nothing in it. A select takes its
   // option of empty value, "All". One that has none (`no-all`) is left with

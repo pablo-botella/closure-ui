@@ -6146,6 +6146,27 @@ class ClosureFilterBar extends HTMLElement {
 
   get values() { return this._normalizedValues(); }
 
+  // The filter a bar has applied — what its chips show — as the detail of
+  // `filter-change` carries it. It is for whoever starts while the bar is in
+  // the page and has to start with that filter: a grid. A bar that has not
+  // built itself yet gives what it will be built with: the `default` of its
+  // fields, or what setValues() was given meanwhile. `el` need not be
+  // upgraded: a grid that starts before its bar, in a fragment put into the
+  // page, finds it so.
+  static applied(el) {
+    if (el._fields) return el.values;
+    const given = el._pendingValues || null;
+    const out = {};
+    el.querySelectorAll('filter-field').forEach(f => {
+      const name = f.getAttribute('name');
+      // setValues() leaves with nothing the fields it does not name
+      const v = given ? (given[name] !== undefined ? String(given[name]) : '') : (f.getAttribute('default') || '');
+      if ((f.getAttribute('type') || 'select') === 'checkbox') out[name] = v !== '' ? v.split(',') : [];
+      else if (v !== '' || given) out[name] = v;
+    });
+    return out;
+  }
+
   // Leaves an input of the dialog with nothing in it. A select takes its
   // option of empty value, "All". One that has none (`no-all`) is left with
   // no option chosen: the dialog shows it blank, and its value is ''.
@@ -6329,7 +6350,14 @@ class ClosureDataGrid extends HTMLElement {
     // row it moved to without saying row-select yet (see _selectRow)
     this._navKey = '';
     this._owedSelect = null;
-    this._filters = {};
+    // The filter the grid starts with: the one its bar has applied. Where
+    // the server filters (`fetch`, `navigate`) the first request carries it.
+    // A grid that asks for all its rows and filters them by itself asks as it
+    // always has, with no filter, and applies it to what comes.
+    const startFilter = this._startFilter();
+    const filterMode = this.getAttribute('filter') || (this._isDynamic ? 'fetch' : 'local');
+    const filtersItself = this._isStaticByRequest && filterMode !== 'fetch' && filterMode !== 'navigate';
+    this._filters = filtersItself ? {} : startFilter;
     this._ROW_H = 34;
 
     if (this._isDynamic) {
@@ -6344,6 +6372,8 @@ class ClosureDataGrid extends HTMLElement {
       this._total = 0;
       this._build();
       if (!this._detailOf) this._fetchStatic();
+      // The request of the start has gone: the filter is for its answer
+      if (filtersItself) this._filters = { ...startFilter, ...this._filters };
     } else {
       this._readInlineData();
       this._build();
@@ -6466,13 +6496,29 @@ class ClosureDataGrid extends HTMLElement {
       const at = (parseInt(meta.getAttribute('offset'), 10) || 0) + (parseInt(meta.getAttribute('select-index'), 10) || 0);
       if (at > 0) this._startAt = at;
     }
-    this._filters = {};
     if (this._detailOf && this._detailKey) {
       this._rows = [];
       this._total = 0;
     } else {
       this._applyFilters();
     }
+  }
+
+  // ---
+  // The filter a grid starts with: the one applied in the bar that points
+  // at it (`target`), if that bar is in the page now — its `default` values,
+  // or what was applied in it last. Nobody says `filter-change` for it: the
+  // first load already has it. A bar that has not built itself yet tells it
+  // all the same (ClosureFilterBar.applied). Of several bars for the grid,
+  // the last one in the page: a `filter-change` of any of them replaces the
+  // whole filter, so the grid never has the filter of two.
+  _startFilter() {
+    let filter = {};
+    if (!this.id) return filter;
+    document.querySelectorAll('closure-filter-bar').forEach(bar => {
+      if (bar.getAttribute('target') === this.id) filter = ClosureFilterBar.applied(bar);
+    });
+    return filter;
   }
 
   // ---

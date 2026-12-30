@@ -68,8 +68,9 @@ go run .
   <code>&lt;filter-field&gt;</code> value reaches the server through a matching
   <code>&lt;query-param bind="filter.X"&gt;</code>; changing a filter re-fetches
   page 1. This bar also shows the two filter-field attributes added recently:
-  <code>placeholder</code> (per-field hint) and <code>default</code> (seed value
-  on first open) — the Name field opens pre-filled with <code>Ana</code>.</p>
+  <code>placeholder</code> (per-field hint) and <code>default</code> (a value
+  applied from the start) — the bar shows the chip <em>Name: Ana</em> and the
+  first request of the grid already carries <code>q=Ana</code>.</p>
 
 <closure-filter-bar target="peopleFiltered" dialog-title="Filter people">
   <filter-field name="q"    label="Name" type="text"
