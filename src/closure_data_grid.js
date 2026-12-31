@@ -54,8 +54,10 @@ and the answer*.
 
 A grid with a `<query-definition>` asks a server for its rows, one page at
 a time: when it starts, when the user goes to another page, when its filter
-changes and at every `refresh()`. With `static` it asks for all of them in
-one request — see *Static: all the rows in one request*.
+changes, at every `refresh()` and, with `page-size="auto"`, when a change of
+the size of the window changes the number of rows that fit. With `static` it
+asks for all of them in one request — see *Static: all the rows in one
+request*.
 
 ### The request
 
@@ -485,6 +487,11 @@ there, and there is nowhere left to go. `key-hold` is independent of
 The `row-select` of a page the keyboard asked for comes when the key is
 released, if it is still down when the page is painted; otherwise, when
 the page is painted.
+
+With `page-size="auto"`, a change of the size of the window that comes with
+a navigation key down asks for nothing either: the page it calls for is
+asked for when the key is released, after the `row-select` the keyboard
+owes.
 
 A page with no rows — the server gave none, or they could not be had — has
 no row for a key to move to. There the keys do what the page buttons of
@@ -1148,6 +1155,38 @@ are measured at every page and nothing is kept.
 > When the layout changes (the window is resized, or a `fill-reserve` /
 > `fill-stop` element changes its height) the grid counts its rows again
 > and keeps the selected row, on the page where it falls now.
+>
+> A grid that asks a server by pages cannot do that with the rows it has:
+> they are the rows of one page, asked for with the number of rows that
+> fitted then. What it does when another number fits depends on what
+> changed:
+>
+> - **The size of the window.** The grid asks for the page that, with the
+>   rows that fit now, holds the current row — the first row on screen when
+>   there is none — and that row is the current one when the page is
+>   painted. It says `row-select` and `row-focus` then, as the row of any
+>   page that comes from the server. The first request goes at once; the
+>   changes of size that follow it closely are put in one request, made
+>   when the number of rows that fit has stopped changing. Nothing is asked
+>   while a navigation key is down, nor while another request for rows is
+>   on its way: the page is asked for when the key is released, or when
+>   that answer is painted, if it is still called for. A grid that is not
+>   painted — it is inside something hidden — asks for nothing.
+> - **What is reserved below the grid** (`fill-reserve`, `fill-stop`). The
+>   grid asks for nothing: its box takes the new height and it keeps the
+>   rows it has. The footer and `detail.index` go on telling the rows that
+>   are on screen, and the next request is counted from them: *next* brings
+>   the page that holds the row after the last one on screen, *previous*
+>   the page that holds the row before the first one — and that row is the
+>   current one — and when the grid asks for its page again in place (the
+>   way back from an action marked `return-refresh="all"`, a row that
+>   leaves the list) it asks for the one that holds the current row. No row
+>   is skipped, and the box is full again with the page that comes.
+>
+> So what is reserved below a grid that asks by pages should not change
+> its height with the row: the box would not be full at every row. A
+> `<closure-row-viewer>` whose parts are shown and hidden with the row
+> (`bind-show`, `bind-hide`) keeps its height with `keep-space`.
 
 > **Note:** scroll disposition (`scroll="window|continuous"`):
 > - **`window`** — the grid is a height-bounded box with internal scroll;
@@ -1170,6 +1209,9 @@ are measured at every page and nothing is kept.
 class ClosureDataGrid extends HTMLElement {
   // The keys that move the row (Home and End, with Ctrl)
   static _navKeys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'];
+  // ms a request made for a change of size waits for the size to stop
+  // changing, when it follows another one closely (see _askBySize)
+  static _sizeWait = 150;
   static _styleId = 'closure-data-grid-default-style';
   static _style = [
     'closure-data-grid { display: block; outline: none; }',
@@ -1279,6 +1321,8 @@ class ClosureDataGrid extends HTMLElement {
     if (this._onWinBlur) window.removeEventListener('blur', this._onWinBlur);
     // Out of the page the release of a key is not heard: no key counts as down
     this._navKey = '';
+    // Nor is a page asked for again for a change of size (see _askBySize)
+    this._sizeForget();
     if (this._onWinResize) window.removeEventListener('resize', this._onWinResize);
     if (this._onScrollClosePanels) window.removeEventListener('scroll', this._onScrollClosePanels, { capture: true });
     if (this._masterDetailBound) {
@@ -1306,6 +1350,10 @@ class ClosureDataGrid extends HTMLElement {
     // row it moved to without saying row-select yet (see _selectRow)
     this._navKey = '';
     this._owedSelect = null;
+    // The page a grid that asks by pages with page-size="auto" has on
+    // screen: the size it was asked with, and where its rows start in the
+    // whole list (see _sizeMoved). Null while it has no rows of data
+    this._shown = null;
     // The filter the grid starts with: the one its bar has applied. Where
     // the server filters (`fetch`, `navigate`) the first request carries it.
     // A grid that asks for all its rows and filters them by itself sends its
@@ -1665,10 +1713,18 @@ class ClosureDataGrid extends HTMLElement {
   // kept for: a request that takes its turn has nothing of it.
   _fetchDynamic(byKey, stay) {
     if (this._detailIdle) return; // a detail asks for nothing while its master gives it nothing
+    // Any request for rows takes the place of the one a change of size left
+    // scheduled or owed (see _askBySize)
+    this._sizeForget();
     const qd = this._queryDef;
     const params = this._resolveParams();
     const url = qd.url;
     const method = qd.method;
+    // With page-size="auto" another number of rows can fit when the answer
+    // comes: the size the page is asked with, and where its rows start, go
+    // with the request (see _sizeMoved)
+    const size = this.getAttribute('page-size') === 'auto' ? this.pageSize : 0;
+    const asked = size > 0 ? { size, offset: (this._currentPage - 1) * size } : null;
 
     const fetchOpts = { method, credentials: 'same-origin' };
     let fetchUrl = url;
@@ -1701,8 +1757,9 @@ class ClosureDataGrid extends HTMLElement {
         const rows = resp.data || [];
         this._total = res.total || rows.length;
         this._eof = res.eof || false;
+        // The page that comes is counted with the size it was asked with
+        const ps = asked ? asked.size : this.pageSize;
         if (res.offset !== undefined) {
-          const ps = this.pageSize;
           // Guard div-by-zero: page-size="all" with an empty result makes
           // pageSize 0 → res.offset / 0 = NaN → page=NaN on every later fetch.
           this._currentPage = ps > 0 ? Math.floor(res.offset / ps) + 1 : 1;
@@ -1710,12 +1767,18 @@ class ClosureDataGrid extends HTMLElement {
         // A reload in place whose page is no longer there — it comes with no
         // rows, and it is beyond the last page the total gives: the last one
         // there is, asked for once. Whatever that one brings is what stays.
-        if (stay && !stay.again && !rows.length && this._currentPage > this.totalPages) {
+        const pages = ps > 0 ? Math.max(1, Math.ceil(this._total / ps)) : 1;
+        if (stay && !stay.again && !rows.length && this._currentPage > pages) {
           this._currentPage = this.totalPages;
           this._fetchDynamic(false, { idx: stay.idx, again: true });
           return;
         }
         this._rows = rows;
+        // What is on screen from here on: a page of that size, from that row
+        this._shown = asked && rows.length ? {
+          size: asked.size,
+          offset: res.offset !== undefined ? Math.max(0, Math.floor(Number(res.offset)) || 0) : asked.offset,
+        } : null;
         if (res.select_index !== undefined && res.select_index >= 0) {
           this._pendingFocusIdx = res.select_index;
         } else if (stay) {
@@ -1723,6 +1786,9 @@ class ClosureDataGrid extends HTMLElement {
         }
         this._renderPage(false, true, this._keyFetch === seq ? 'page' : '');
         this._syncColWidths();
+        // The window changed its size while this page was on its way: it is
+        // asked for again, if it came with another size than the one that fits
+        this._askOwedSize();
       })
       .catch(err => {
         console.error('dynamic fetch error:', err);
@@ -1793,6 +1859,8 @@ class ClosureDataGrid extends HTMLElement {
   // grid keeps its page and its total, so the page buttons still ask.
   _showError(msg) {
     this._rows = [];
+    this._shown = null;
+    this._sizeForget();
     if (!this._isDynamic) {
       this._allRows = [];
       this._total = 0;
@@ -2241,9 +2309,7 @@ class ClosureDataGrid extends HTMLElement {
       return;
     }
     // The place to stay on. A detail that had nothing to show has none
-    const keep = inPlace && !this._detailIdle
-      ? { page: this._currentPage, idx: this._selectedIdx < 0 ? 0 : this._selectedIdx }
-      : null;
+    const keep = inPlace && !this._detailIdle ? this._place() : null;
     this._detailIdle = false;
     if (!keep) {
       this._currentPage = 1;
@@ -2326,6 +2392,8 @@ class ClosureDataGrid extends HTMLElement {
     this._pendingFocusIdx = null;
     this._currentPage = 1;
     this._rows = [];
+    this._shown = null;
+    this._sizeForget();
     this._total = 0;
     // Rows filtered by the key stay for the next row of the master: those
     // written in the page, and those a detail asked for once and filters by
@@ -2402,14 +2470,17 @@ class ClosureDataGrid extends HTMLElement {
     this._fillObserverRetries = 0; // target found — reset for any future re-setup
     this._fillResizeObserver = new ResizeObserver(() => {
       if (this._fillResizeRaf) cancelAnimationFrame(this._fillResizeRaf);
-      this._fillResizeRaf = requestAnimationFrame(() => this._refreshAutoLayout());
+      this._fillResizeRaf = requestAnimationFrame(() => this._refreshAutoLayout(true));
     });
     this._fillResizeObserver.observe(target);
     this._renderedChildren(target).forEach(child => this._fillResizeObserver.observe(child));
   }
 
   // ---
-  _refreshAutoLayout() {
+  // `reserve`: the pass comes from what is reserved below the grid, which
+  // changed its height (see _setupFillObserver). Any other pass is the
+  // window's: its `resize`, or a call made by program.
+  _refreshAutoLayout(reserve) {
     if (this.getAttribute('page-size') !== 'auto') return;
     // A new layout changes how many rows fit, not the row the user is on:
     // keep it selected, on the page where it falls now. Without this the
@@ -2417,6 +2488,26 @@ class ClosureDataGrid extends HTMLElement {
     const keep = this._selectedIdx;
     const abs = (keep >= 0 && !this._isDynamic) ? (this._currentPage - 1) * this.pageSize + keep : -1;
     this._setAutoHeight();
+    // A grid that asks by pages has the rows of one page, and now another
+    // number of rows fits (see _sizeMoved). The box has taken its height;
+    // the rows and the footer stay as they are, counted from where they
+    // are, and nothing is said: no row changed. A pass of the window asks
+    // for the page again with the size that fits. What is reserved below
+    // never asks: where its height goes with the row, each row would ask.
+    if (this._sizeMoved()) {
+      if (keep >= 0) this._selectedAbs = this._shown.offset + keep;
+      this._syncColWidths();
+      this._updatePagination();
+      if (!reserve) this._askBySize();
+      return;
+    }
+    if (!reserve) {
+      // The size on screen is the one that fits: nothing is left to ask for.
+      // But a page that is on its way was asked for with the size that
+      // fitted then: if it comes with another one, it is asked for again
+      this._sizeForget();
+      if (this._fetching && this._wrap.clientHeight) this._sizeOwed = true;
+    }
     const ps = this.pageSize;
     if (abs >= 0 && ps > 0) {
       this._currentPage = Math.floor(abs / ps) + 1;
@@ -2427,13 +2518,107 @@ class ClosureDataGrid extends HTMLElement {
     }
     const newTp = this.totalPages;
     if (this._currentPage > newTp) this._currentPage = newTp;
-    // A dynamic grid counts the place of a row from the page size, so the row
-    // it keeps gets another number with the new size. It is the same row:
-    // row-focus is not to announce it as another one.
+    // A dynamic grid counts the place of a row from the page size. The row
+    // it keeps is the same row: row-focus is not to announce it as another
+    // one.
     if (this._isDynamic && keep >= 0) this._selectedAbs = (this._currentPage - 1) * ps + keep;
     this._renderPage();
     this._syncColWidths();
     this._updatePagination();
+  }
+
+  // ---
+  // A grid that asks by pages with page-size="auto" asks for a page with the
+  // number of rows that fit at that moment. _shown keeps, of the page on
+  // screen, that size and where its rows start in the whole list. The size
+  // has moved when it is not the one that fits now (`fits`, when the caller
+  // has it): the box changed its height after the page was asked for. Until
+  // a page is asked for again the rows on screen are not a page of the size
+  // that fits, so the footer and the place of a row are counted from where
+  // those rows are (_updatePagination, _pageStart), and so is whatever is
+  // asked for next (_place, _goPage). Never true for a grid that has all
+  // its rows, nor with any other page-size.
+  _sizeMoved(fits) {
+    const s = this._shown;
+    return !!s && this._rows.length > 0 && this.getAttribute('page-size') === 'auto' &&
+      s.size !== (fits === undefined ? this.pageSize : fits);
+  }
+
+  // ---
+  // The place in the whole list of the first row of the page on screen
+  _pageStart() {
+    const ps = this.pageSize;
+    return this._sizeMoved(ps) ? this._shown.offset : (this._currentPage - 1) * ps;
+  }
+
+  // ---
+  // The place the grid is on, for a reload in place to stay on: its page,
+  // and the position of the current row in it (the first one when there is
+  // none). With the size moved (_sizeMoved) it is the page that holds that
+  // row with the size that fits, and the grid is put on it: the request
+  // that follows asks for that page.
+  _place() {
+    let idx = this._selectedIdx < 0 ? 0 : this._selectedIdx;
+    const ps = this.pageSize;
+    if (ps > 0 && this._sizeMoved(ps)) {
+      const at = this._shown.offset + idx;
+      this._currentPage = Math.floor(at / ps) + 1;
+      idx = at % ps;
+    }
+    return { page: this._currentPage, idx };
+  }
+
+  // ---
+  // The window changed its size and the page on screen has another size
+  // than the one that fits (_sizeMoved): the grid asks for the page that
+  // holds the current row with the size that fits, as a reload in place.
+  // Only a pass of the window gets here (_refreshAutoLayout): what is
+  // reserved below the grid never asks.
+  // - Not with a request for rows on its way, nor with a navigation key down
+  //   (while a key is kept down the grid asks for nothing): the request is
+  //   owed, and made when that answer is painted or the key is released
+  //   (_askOwedSize).
+  // - Not for a grid that is not painted: it has no box to count rows in.
+  //   Nothing is owed for it either.
+  // - The first request goes at once. One that would follow it closely
+  //   waits until the size that fits has stopped changing (`settled`: the
+  //   wait is over), so a window that is being dragged asks at its first
+  //   row and at its last one, not at each row in between. Only another
+  //   size starts the wait again, not each pass.
+  _askBySize(settled) {
+    const fits = this.pageSize;
+    if (!this._sizeMoved(fits) || !this.isConnected || !this._wrap.clientHeight) return;
+    if (this._fetching || this._navKey) { this._sizeOwed = true; return; }
+    const wait = ClosureDataGrid._sizeWait;
+    if (!settled) {
+      const waiting = !!this._sizeTimer;
+      if (waiting && fits === this._sizeSeen) return;
+      if (waiting || (this._sizeAskedAt != null && performance.now() - this._sizeAskedAt < wait)) {
+        clearTimeout(this._sizeTimer);
+        this._sizeSeen = fits;
+        this._sizeTimer = setTimeout(() => { this._sizeTimer = 0; this._askBySize(true); }, wait);
+        return;
+      }
+    }
+    this._sizeAskedAt = performance.now();
+    this._reloadPage();
+  }
+
+  // ---
+  // Makes the request a change of the size of the window left owed, if it
+  // left one and the size that fits is still another one
+  _askOwedSize() {
+    if (!this._sizeOwed) return;
+    this._sizeOwed = false;
+    this._askBySize();
+  }
+
+  // ---
+  // Nothing is scheduled nor owed for a change of size: a request for rows
+  // was made, the rows are gone, or the grid left the page
+  _sizeForget() {
+    this._sizeOwed = false;
+    if (this._sizeTimer) { clearTimeout(this._sizeTimer); this._sizeTimer = 0; }
   }
 
   // ---
@@ -2551,23 +2736,46 @@ class ClosureDataGrid extends HTMLElement {
   // ---
   _updatePagination() {
     if (!this._pagination) return;
-    const ps = this.pageSize;
-    const tp = this.totalPages;
-    this._pageInfo.textContent = this._currentPage + ' / ' + tp;
-    const start = (this._currentPage - 1) * ps + 1;
-    const end = Math.min(this._currentPage * ps, this._total);
+    // With the size moved (see _sizeMoved) the footer tells the page that is
+    // on screen: counted from where its rows start, and with the size it
+    // was asked with
+    const fits = this.pageSize;
+    const moved = this._sizeMoved(fits);
+    const ps = moved ? this._shown.size : fits;
+    const tp = moved ? Math.max(1, Math.ceil(this._total / ps)) : this.totalPages;
+    const first = moved ? this._shown.offset : (this._currentPage - 1) * ps;
+    const cp = moved ? Math.floor(first / ps) + 1 : this._currentPage;
+    this._pageInfo.textContent = cp + ' / ' + tp;
+    const start = first + 1;
+    const end = Math.min(first + ps, this._total);
     this._recordsInfo.textContent = this._total > 0 ? 'Records ' + start + '–' + end + ' of ' + this._total : 'No records';
     if (this._pageSizeInfo) this._pageSizeInfo.textContent = ' · ' + ps + '/p';
-    this._pageButtons[0].disabled = this._currentPage === 1;
-    this._pageButtons[1].disabled = this._currentPage === 1;
-    this._pageButtons[2].disabled = this._currentPage >= tp;
-    this._pageButtons[3].disabled = this._currentPage >= tp;
+    const atStart = moved ? first <= 0 : cp === 1;
+    const atEnd = moved ? first + this._rows.length >= this._total : cp >= tp;
+    this._pageButtons[0].disabled = atStart;
+    this._pageButtons[1].disabled = atStart;
+    this._pageButtons[2].disabled = atEnd;
+    this._pageButtons[3].disabled = atEnd;
 
   }
 
   // ---
   // `byKey`: the keyboard asked for the page (see _keyPage)
   _goPage(dir, byKey) {
+    // With the size moved (see _sizeMoved) the pages of the size that fits
+    // do not start where the page on screen does. The next page is then the
+    // one that holds the row after the last one on screen, and the previous
+    // page the one that holds the row before the first: that row is the
+    // current one, and no row is skipped
+    const fits = this.pageSize;
+    if ((dir === 1 || dir === -1) && fits > 0 && this._sizeMoved(fits)) {
+      const at = dir === 1 ? this._shown.offset + this._rows.length : this._shown.offset - 1;
+      if (at < 0 || at >= this._total) return;
+      this._currentPage = Math.floor(at / fits) + 1;
+      this._pendingFocusIdx = at % fits;
+      this._fetchDynamic(byKey);
+      return;
+    }
     const tp = this.totalPages;
     const newPage = dir === 'first' ? 1 : dir === 'last' ? tp : this._currentPage + dir;
     if (newPage < 1 || newPage > tp) return;
@@ -2977,8 +3185,7 @@ class ClosureDataGrid extends HTMLElement {
     rows.forEach(r => r.classList.remove('focused'));
     if (rows[idx]) {
       rows[idx].classList.add('focused');
-      const ps = this.pageSize;
-      const absIdx = (this._currentPage - 1) * ps + idx;
+      const absIdx = this._pageStart() + idx;
       // The current row is another one when its place in the whole list
       // changes, not its place in the page — the first row of the next page
       // is another row — or when that place holds another row: a filter or
@@ -3048,6 +3255,7 @@ class ClosureDataGrid extends HTMLElement {
   _keysLost() {
     this._navKey = '';
     this._sayOwedSelect();
+    this._askOwedSize();
   }
 
   // ---
@@ -3582,6 +3790,9 @@ class ClosureDataGrid extends HTMLElement {
       if (ClosureDataGrid._navKeys.indexOf(e.key) < 0) return;
       if (e.key === this._navKey) this._navKey = '';
       this._sayOwedSelect();
+      // and then the grid asks for the page a change of the size of the
+      // window called for while the key was down
+      this._askOwedSize();
     };
     document.addEventListener('keyup', this._onDocKeyup);
 
@@ -3812,7 +4023,7 @@ class ClosureDataGrid extends HTMLElement {
     // _applyFilters() / _renderPage() (page change, search, etc.).
     const merged = Object.assign(this._rows[absIdx], data);
     this._repaintRow(i);
-    this._announceRowUpdate(merged, (this._currentPage - 1) * this.pageSize + i);
+    this._announceRowUpdate(merged, this._pageStart() + i);
   }
 
   // ---
@@ -3892,7 +4103,7 @@ class ClosureDataGrid extends HTMLElement {
     if (idx < 0) return; // not among the rows any more (the user went to another page)
     Object.keys(row).forEach(k => { if (!(k in fresh)) delete row[k]; });
     Object.assign(row, fresh);
-    const first = (this._currentPage - 1) * this.pageSize;
+    const first = this._pageStart();
     const i = this._isDynamic ? idx : idx - first;
     if (i >= 0 && i < this._tbody.children.length) this._repaintRow(i);
     this._announceRowUpdate(row, this._isDynamic ? first + idx : idx);
@@ -3920,14 +4131,15 @@ class ClosureDataGrid extends HTMLElement {
   // the user is on (refresh() goes back to the first page). A page that is
   // no longer there is the last one there is, and a position that is no
   // longer there the last row of the page. An inline grid has nobody to ask:
-  // its rows came written in the page.
+  // its rows came written in the page. With the size moved, the page is the
+  // one that holds the current row with the size that fits (see _place).
   _reloadPage() {
     if (this._detailIdle) return;
-    const idx = this._selectedIdx < 0 ? 0 : this._selectedIdx;
+    const place = this._place();
     if (this._isDynamic) {
-      this._fetchDynamic(false, { idx });
+      this._fetchDynamic(false, { idx: place.idx });
     } else if (this._isStaticByRequest) {
-      this._keepPlace = { page: this._currentPage, idx };
+      this._keepPlace = place;
       this._fetchStatic();
     }
   }

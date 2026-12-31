@@ -3787,8 +3787,10 @@ and the answer*.
 
 A grid with a `<query-definition>` asks a server for its rows, one page at
 a time: when it starts, when the user goes to another page, when its filter
-changes and at every `refresh()`. With `static` it asks for all of them in
-one request — see *Static: all the rows in one request*.
+changes, at every `refresh()` and, with `page-size="auto"`, when a change of
+the size of the window changes the number of rows that fit. With `static` it
+asks for all of them in one request — see *Static: all the rows in one
+request*.
 
 ### The request
 
@@ -4218,6 +4220,11 @@ there, and there is nowhere left to go. `key-hold` is independent of
 The `row-select` of a page the keyboard asked for comes when the key is
 released, if it is still down when the page is painted; otherwise, when
 the page is painted.
+
+With `page-size="auto"`, a change of the size of the window that comes with
+a navigation key down asks for nothing either: the page it calls for is
+asked for when the key is released, after the `row-select` the keyboard
+owes.
 
 A page with no rows — the server gave none, or they could not be had — has
 no row for a key to move to. There the keys do what the page buttons of
@@ -4881,6 +4888,38 @@ are measured at every page and nothing is kept.
 > When the layout changes (the window is resized, or a `fill-reserve` /
 > `fill-stop` element changes its height) the grid counts its rows again
 > and keeps the selected row, on the page where it falls now.
+>
+> A grid that asks a server by pages cannot do that with the rows it has:
+> they are the rows of one page, asked for with the number of rows that
+> fitted then. What it does when another number fits depends on what
+> changed:
+>
+> - **The size of the window.** The grid asks for the page that, with the
+>   rows that fit now, holds the current row — the first row on screen when
+>   there is none — and that row is the current one when the page is
+>   painted. It says `row-select` and `row-focus` then, as the row of any
+>   page that comes from the server. The first request goes at once; the
+>   changes of size that follow it closely are put in one request, made
+>   when the number of rows that fit has stopped changing. Nothing is asked
+>   while a navigation key is down, nor while another request for rows is
+>   on its way: the page is asked for when the key is released, or when
+>   that answer is painted, if it is still called for. A grid that is not
+>   painted — it is inside something hidden — asks for nothing.
+> - **What is reserved below the grid** (`fill-reserve`, `fill-stop`). The
+>   grid asks for nothing: its box takes the new height and it keeps the
+>   rows it has. The footer and `detail.index` go on telling the rows that
+>   are on screen, and the next request is counted from them: *next* brings
+>   the page that holds the row after the last one on screen, *previous*
+>   the page that holds the row before the first one — and that row is the
+>   current one — and when the grid asks for its page again in place (the
+>   way back from an action marked `return-refresh="all"`, a row that
+>   leaves the list) it asks for the one that holds the current row. No row
+>   is skipped, and the box is full again with the page that comes.
+>
+> So what is reserved below a grid that asks by pages should not change
+> its height with the row: the box would not be full at every row. A
+> `<closure-row-viewer>` whose parts are shown and hidden with the row
+> (`bind-show`, `bind-hide`) keeps its height with `keep-space`.
 
 > **Note:** scroll disposition (`scroll="window|continuous"`):
 > - **`window`** — the grid is a height-bounded box with internal scroll;
