@@ -263,7 +263,7 @@ class CheckboxTree extends HTMLElement {
       self._cascadeUp(e.target);
       self._updateFormValue();
       if (!self.hasAttribute('expanded')) self._updateCollapsedState();
-      self.dispatchEvent(new Event('change', { bubbles: true }));
+      self._sayChange();
     });
   }
 
@@ -346,11 +346,11 @@ class CheckboxTree extends HTMLElement {
       if (action === 'all') {
         self.checkAll();
         self._updateCollapsedState();
-        self.dispatchEvent(new Event('change', { bubbles: true }));
+        self._sayChange();
       } else if (action === 'none') {
         self.uncheckAll();
         self._updateCollapsedState();
-        self.dispatchEvent(new Event('change', { bubbles: true }));
+        self._sayChange();
       } else if (action === 'custom') {
         self._openCustomDialog();
       }
@@ -439,7 +439,7 @@ class CheckboxTree extends HTMLElement {
         }
         self._updateFormValue();
         self._updateCollapsedState();
-        self.dispatchEvent(new Event('change', { bubbles: true }));
+        self._sayChange();
       }
       lb.remove();
     }, { once: true });
@@ -826,6 +826,21 @@ class CheckboxTree extends HTMLElement {
   }
 
   // ---
+  // Says `change` for a change the user made in the tree: a click on a
+  // checkbox, the All and None buttons, the OK of the dialog. The value was
+  // computed just before (_updateFormValue), so whoever hears the event
+  // finds it in the form. A group computes at every `change` that reaches
+  // it. For this one it has just computed, and the event tells that group
+  // so, while it is being dispatched: it is the one `change` the group
+  // does not compute for.
+  _sayChange() {
+    var ev = new Event('change', { bubbles: true });
+    ev._computedGroup = this.closest('closure-checkbox-group');
+    this.dispatchEvent(ev);
+    ev._computedGroup = null;
+  }
+
+  // ---
   get value() {
     return JSON.stringify(this.getValues());
   }
@@ -855,7 +870,12 @@ class CheckboxTree extends HTMLElement {
     this._updateFormValue();
   }
 
+  // A form that is reset tells every field of it: the group, and each of
+  // its trees. The group resets its trees and computes once (_resetLoaded
+  // of the group): a tree of a group that is reset with it leaves it to it.
   formResetCallback() {
+    var group = this.closest('closure-checkbox-group');
+    if (group && typeof group._resetsWith === 'function' && group._resetsWith(this._internals.form)) return;
     this._resetLoaded();
   }
 

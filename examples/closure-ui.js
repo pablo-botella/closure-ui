@@ -9521,7 +9521,7 @@ class CheckboxTree extends HTMLElement {
       self._cascadeUp(e.target);
       self._updateFormValue();
       if (!self.hasAttribute('expanded')) self._updateCollapsedState();
-      self.dispatchEvent(new Event('change', { bubbles: true }));
+      self._sayChange();
     });
   }
 
@@ -9604,11 +9604,11 @@ class CheckboxTree extends HTMLElement {
       if (action === 'all') {
         self.checkAll();
         self._updateCollapsedState();
-        self.dispatchEvent(new Event('change', { bubbles: true }));
+        self._sayChange();
       } else if (action === 'none') {
         self.uncheckAll();
         self._updateCollapsedState();
-        self.dispatchEvent(new Event('change', { bubbles: true }));
+        self._sayChange();
       } else if (action === 'custom') {
         self._openCustomDialog();
       }
@@ -9697,7 +9697,7 @@ class CheckboxTree extends HTMLElement {
         }
         self._updateFormValue();
         self._updateCollapsedState();
-        self.dispatchEvent(new Event('change', { bubbles: true }));
+        self._sayChange();
       }
       lb.remove();
     }, { once: true });
@@ -10084,6 +10084,21 @@ class CheckboxTree extends HTMLElement {
   }
 
   // ---
+  // Says `change` for a change the user made in the tree: a click on a
+  // checkbox, the All and None buttons, the OK of the dialog. The value was
+  // computed just before (_updateFormValue), so whoever hears the event
+  // finds it in the form. A group computes at every `change` that reaches
+  // it. For this one it has just computed, and the event tells that group
+  // so, while it is being dispatched: it is the one `change` the group
+  // does not compute for.
+  _sayChange() {
+    var ev = new Event('change', { bubbles: true });
+    ev._computedGroup = this.closest('closure-checkbox-group');
+    this.dispatchEvent(ev);
+    ev._computedGroup = null;
+  }
+
+  // ---
   get value() {
     return JSON.stringify(this.getValues());
   }
@@ -10113,7 +10128,12 @@ class CheckboxTree extends HTMLElement {
     this._updateFormValue();
   }
 
+  // A form that is reset tells every field of it: the group, and each of
+  // its trees. The group resets its trees and computes once (_resetLoaded
+  // of the group): a tree of a group that is reset with it leaves it to it.
   formResetCallback() {
+    var group = this.closest('closure-checkbox-group');
+    if (group && typeof group._resetsWith === 'function' && group._resetsWith(this._internals.form)) return;
     this._resetLoaded();
   }
 
@@ -10191,7 +10211,15 @@ class CheckboxGroup extends HTMLElement {
       document.head.appendChild(s);
     }
     var self = this;
-    this.addEventListener('change', function() { self._updateFormValue(); });
+    // A `change` that reaches the group makes it compute: one the page
+    // dispatches in a tree, or in anything written inside the group. The one
+    // a tree says for a change of its own comes right after that tree made
+    // the group compute, and tells the group so (see _sayChange in the
+    // tree): there is nothing new to compute for it.
+    this.addEventListener('change', function(e) {
+      if (e._computedGroup === self) return;
+      self._updateFormValue();
+    });
 
     // A value given before the element was upgraded (a bind in the copy of a
     // card) is an own property that hides the accessor: it is taken out and
@@ -10263,11 +10291,32 @@ class CheckboxGroup extends HTMLElement {
   }
 
   _updateFormValue() {
+    // In the middle of an operation on all the trees (see _asOne): at its end
+    if (this._holding) { this._owed = true; return; }
+    this._owed = false;
     this._internals.setFormValue(JSON.stringify(this._getData()));
     var sid = this.getAttribute('summary');
     if (sid) {
       var t = document.getElementById(sid);
       if (t && typeof t.refresh === 'function') t.refresh(this.getSummaryHTML());
+    }
+  }
+
+  // ---
+  // Runs `fn`, which writes the trees of the group one after another, as one
+  // operation. A tree makes its group compute each time it is written; here
+  // that waits, and the group computes once when `fn` is done: each tree is
+  // read once, whatever their number. If `fn` throws the operation stops
+  // there, as it did, and what the trees took until then is computed.
+  _asOne(fn) {
+    this._holding = (this._holding || 0) + 1;
+    var done = false;
+    try {
+      fn();
+      done = true;
+    } finally {
+      this._holding--;
+      if (done || this._owed) this._updateFormValue();
     }
   }
 
@@ -10299,14 +10348,23 @@ class CheckboxGroup extends HTMLElement {
   _resetLoaded() {
     this._pendingValues = undefined;
     if (!this._ready) return; // not started yet: the start loads src
-    this._getTrees().forEach(function(tree) {
-      if (typeof tree._resetLoaded === 'function') tree._resetLoaded();
+    var trees = this._getTrees();
+    this._asOne(function() {
+      trees.forEach(function(tree) {
+        if (typeof tree._resetLoaded === 'function') tree._resetLoaded();
+      });
     });
-    this._updateFormValue();
   }
 
   formResetCallback() {
     this._resetLoaded();
+  }
+
+  // Whether the reset of `form` is done by the group for its trees: the
+  // group is a field of that form, so it is told of the reset too, and it is
+  // started, so it resets them (_resetLoaded)
+  _resetsWith(form) {
+    return !!this._ready && !!form && this._internals.form === form;
   }
 
   getValues() {
@@ -10320,34 +10378,38 @@ class CheckboxGroup extends HTMLElement {
     var trees = this._getTrees();
     var output = this.getAttribute('output') || 'flat';
 
-    if (output === 'sections' && data && !Array.isArray(data)) {
-      trees.forEach(function(tree) {
-        var name = tree.getAttribute('name') || '';
-        if (data[name]) tree.setValues(data[name]);
-      });
-    } else if (Array.isArray(data)) {
-      trees.forEach(function(tree) {
-        var prefix = tree._pathPrefix();
-        var subset = data.filter(function(entry) {
-          return entry[0].indexOf(prefix) === 0;
+    this._asOne(function() {
+      if (output === 'sections' && data && !Array.isArray(data)) {
+        trees.forEach(function(tree) {
+          var name = tree.getAttribute('name') || '';
+          if (data[name]) tree.setValues(data[name]);
         });
-        // an empty part too: a tree the list does not name is all off, as
-        // setValues of the tree itself leaves it
-        tree.setValues(subset);
-      });
-    }
-
-    this._updateFormValue();
+      } else if (Array.isArray(data)) {
+        trees.forEach(function(tree) {
+          var prefix = tree._pathPrefix();
+          var subset = data.filter(function(entry) {
+            return entry[0].indexOf(prefix) === 0;
+          });
+          // an empty part too: a tree the list does not name is all off, as
+          // setValues of the tree itself leaves it
+          tree.setValues(subset);
+        });
+      }
+    });
   }
 
   checkAll() {
-    this._getTrees().forEach(function(tree) { tree.checkAll(); });
-    this._updateFormValue();
+    var trees = this._getTrees();
+    this._asOne(function() {
+      trees.forEach(function(tree) { tree.checkAll(); });
+    });
   }
 
   uncheckAll() {
-    this._getTrees().forEach(function(tree) { tree.uncheckAll(); });
-    this._updateFormValue();
+    var trees = this._getTrees();
+    this._asOne(function() {
+      trees.forEach(function(tree) { tree.uncheckAll(); });
+    });
   }
 }
 
