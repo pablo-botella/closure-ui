@@ -3762,13 +3762,13 @@ For separated requests, the master selection writes a filter in the
 child. The child fetches exactly like any other `filter="fetch"` grid:
 
 ```html
-<closure-data-grid id="shiftsGrid"
-                   detail-of="masterDaysGrid"
-                   detail-key="master_day_id"
+<closure-data-grid id="lines"
+                   detail-of="orders"
+                   detail-key="order_id"
+                   detail-master-key="id"
                    filter="fetch">
-  <query-definition url="/schedule/masterdays/sid:{{.Sid}}/" method="POST">
-    <query-param name="action" value="shifts-grid-json"></query-param>
-    <query-param name="master_day_id" bind="filter.master_day_id"></query-param>
+  <query-definition url="/orders/lines/page" method="POST">
+    <query-param name="order_id" bind="filter.order_id"></query-param>
   </query-definition>
 </closure-data-grid>
 ```
@@ -3776,14 +3776,14 @@ child. The child fetches exactly like any other `filter="fetch"` grid:
 If the server returns row markup instead of JSON:
 
 ```html
-<query-definition url="/schedule/masterdays/sid:{{.Sid}}/" method="POST" response="g-row">
+<query-definition url="/orders/lines/page" method="POST" response="g-row">
 ```
 
 For bundled data, omit the query and point `detail-rows` at the array in
 the selected row:
 
 ```html
-<closure-data-grid id="shiftsGrid" detail-of="masterDaysGrid" detail-rows="shifts">
+<closure-data-grid id="lines" detail-of="orders" detail-rows="lines">
 </closure-data-grid>
 ```
 
@@ -3792,12 +3792,12 @@ With `response="g-row"`, bundled child rows are represented with
 
 ```html
 <g-row>
-  <g-col name="master_day_id">2401</g-col>
-  <g-col name="date_str">Mon, May 11, 2026</g-col>
-  <g-detail name="shifts">
+  <g-col name="id">7</g-col>
+  <g-col name="number">1007</g-col>
+  <g-detail name="lines">
     <g-row>
-      <g-col name="day_work_shift_id">5001</g-col>
-      <g-col name="workshift_name">Morning</g-col>
+      <g-col name="id">71</g-col>
+      <g-col name="product">Tomato soup</g-col>
     </g-row>
   </g-detail>
 </g-row>
@@ -3807,12 +3807,13 @@ For rows written in the page, in one flat list, use the same relation key.
 The child applies the filter locally:
 
 ```html
-<closure-data-grid id="shiftsGrid"
-                   detail-of="masterDaysGrid"
-                   detail-key="master_day_id">
+<closure-data-grid id="lines"
+                   detail-of="orders"
+                   detail-key="order_id"
+                   detail-master-key="id">
   <g-row>
-    <g-col name="master_day_id">2401</g-col>
-    <g-col name="workshift_name">Morning</g-col>
+    <g-col name="order_id">7</g-col>
+    <g-col name="product">Tomato soup</g-col>
   </g-row>
 </closure-data-grid>
 ```
@@ -4486,13 +4487,13 @@ currently selected row. As in a cell, they are definitions the grid reads:
 | `disabled` | the button is painted disabled and does nothing (`disabled`, `disabled="disabled"` or `disabled="true"`) |
 
 ```html
-<closure-data-grid id="daysGrid" page-size="10">
+<closure-data-grid id="orders" page-size="10">
   <grid-footer-buttons side="right">
     <closure-btn label="Issues"
                  icon="⚠"
                  mode="event"
                  event="open-issues"
-                 bind="master_day_id"
+                 bind="id"
                  data-action="open-issues"></closure-btn>
   </grid-footer-buttons>
 </closure-data-grid>
