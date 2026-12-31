@@ -6656,8 +6656,10 @@ class ClosureDataGrid extends HTMLElement {
 
     const fetchOpts = { method, credentials: 'same-origin' };
     if (method === 'GET') {
+      // With no field to send the url goes as it is written: no `?` or `&`
+      // is left at its end
       const qs = new URLSearchParams(params).toString();
-      var fetchUrl = url + (url.includes('?') ? '&' : '?') + qs;
+      var fetchUrl = qs ? url + (url.includes('?') ? '&' : '?') + qs : url;
     } else {
       fetchOpts.headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
       fetchOpts.body = new URLSearchParams(params).toString();
@@ -6715,8 +6717,9 @@ class ClosureDataGrid extends HTMLElement {
     const fetchOpts = { method, credentials: 'same-origin' };
     let fetchUrl = url;
     if (method === 'GET') {
+      // With no field to send the url goes as it is written (see _fetchStatic)
       const qs = new URLSearchParams(params).toString();
-      fetchUrl = url + (url.includes('?') ? '&' : '?') + qs;
+      if (qs) fetchUrl = url + (url.includes('?') ? '&' : '?') + qs;
     } else {
       fetchOpts.headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
       fetchOpts.body = new URLSearchParams(params).toString();

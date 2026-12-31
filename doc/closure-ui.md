@@ -3822,8 +3822,9 @@ Each `<query-param>` inside it is one field of the request:
 
 A field with no value — a filter with nothing in it, a row that lacks the
 field, no `goto` — is not sent. With `GET` the fields go in the query
-string, added to the one the url already has; with any other method they go
-in the body, as `application/x-www-form-urlencoded`.
+string, added to the one the url already has; with no field to send, the
+url goes as it is written. With any other method the fields go in the body,
+as `application/x-www-form-urlencoded`.
 
 ### The answer, as JSON
 
