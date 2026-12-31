@@ -6352,12 +6352,9 @@ class ClosureDataGrid extends HTMLElement {
     this._owedSelect = null;
     // The filter the grid starts with: the one its bar has applied. Where
     // the server filters (`fetch`, `navigate`) the first request carries it.
-    // A grid that asks for all its rows and filters them by itself asks as it
-    // always has, with no filter, and applies it to what comes.
-    const startFilter = this._startFilter();
-    const filterMode = this.getAttribute('filter') || (this._isDynamic ? 'fetch' : 'local');
-    const filtersItself = this._isStaticByRequest && filterMode !== 'fetch' && filterMode !== 'navigate';
-    this._filters = filtersItself ? {} : startFilter;
+    // A grid that asks for all its rows and filters them by itself sends its
+    // filter with no request (see _resolveParams), and applies it to what comes.
+    this._filters = this._startFilter();
     this._ROW_H = 34;
 
     if (this._isDynamic) {
@@ -6370,10 +6367,12 @@ class ClosureDataGrid extends HTMLElement {
       this._allRows = [];
       this._rows = [];
       this._total = 0;
+      // Whether the grid has the rows it asks for, and the request for them
+      // that is on its way (see _fetchStatic)
+      this._staticLoaded = false;
+      this._staticAsk = 0;
       this._build();
       if (!this._detailOf) this._fetchStatic();
-      // The request of the start has gone: the filter is for its answer
-      if (filtersItself) this._filters = { ...startFilter, ...this._filters };
     } else {
       this._readInlineData();
       this._build();
@@ -6541,7 +6540,10 @@ class ClosureDataGrid extends HTMLElement {
 
   // ---
   _applyFilters() {
-    const f = this._filters;
+    // Who filters is said by the `filter` attribute. Where the server does
+    // (a grid that asks for all its rows with filter="fetch" or "navigate")
+    // the rows are painted as they come
+    const f = this._isStaticByRequest && !this._filtersItself() ? {} : this._filters;
     this._rows = this._allRows.filter(row => {
       for (const key of Object.keys(f)) {
         const val = f[key];
@@ -6595,6 +6597,10 @@ class ClosureDataGrid extends HTMLElement {
           else if (key === 'page_size') params[p.name] = ps;
           else if (key === 'goto_id') { if (this._gotoId != null && this._gotoId !== '') params[p.name] = this._gotoId; }
         } else if (ns === 'filter') {
+          // A grid that filters by itself asks for all its rows: its filter
+          // is not for the server. The `single-row` query does carry it: it
+          // is how the server knows what the grid shows
+          if (def === this._queryDef && this._filtersItself()) return;
           const v = (this._filters || {})[key];
           
           // Multi-select arrays go to the server as CSV — wire format unchanged.
@@ -6611,6 +6617,22 @@ class ClosureDataGrid extends HTMLElement {
       }
     });
     return params;
+  }
+
+  // ---
+  // A grid that asks for all its rows in one request (`static` with a
+  // query) and filters them by itself: its filter is `local`, written or by
+  // default
+  _filtersItself() {
+    if (!this._isStaticByRequest) return false;
+    const mode = this.getAttribute('filter');
+    return mode !== 'fetch' && mode !== 'navigate';
+  }
+
+  // ---
+  // The request for all the rows is on its way, and its answer will be taken
+  _staticAsking() {
+    return !!this._staticAsk && this._staticAsk === this._fetchSeq;
   }
 
   // ---
@@ -6648,16 +6670,19 @@ class ClosureDataGrid extends HTMLElement {
     const keep = this._keepPlace;
     this._keepPlace = null;
     const seq = this._fetchSeq = (this._fetchSeq || 0) + 1;
+    this._staticAsk = seq;
     fetch(fetchUrl, fetchOpts)
       .then(r => this._readQueryResponse(r))
       .then(resp => {
         if (seq !== this._fetchSeq) return; // a newer request superseded this one
+        this._staticAsk = 0;
         // removed from the page while the request was in flight: the answer is
         // not painted nor announced; the grid asks again if it comes back
-        if (!this.isConnected) { this._fetchLost = true; return; }
+        if (!this.isConnected) { this._fetchLost = true; this._staticLoaded = false; return; }
         if (resp.error) { this._showError(resp.error); return; }
         this._gotoId = null; // one-shot: don't resend on later requests
         this._allRows = resp.data || [];
+        this._staticLoaded = true;
         this._applyFilters();
         this._currentPage = keep ? Math.min(keep.page, this.totalPages) : 1;
         this._selectedIdx = 0;
@@ -6669,7 +6694,8 @@ class ClosureDataGrid extends HTMLElement {
       .catch(err => {
         console.error('static fetch error:', err);
         if (seq !== this._fetchSeq) return;
-        if (!this.isConnected) { this._fetchLost = true; return; }
+        this._staticAsk = 0;
+        if (!this.isConnected) { this._fetchLost = true; this._staticLoaded = false; return; }
         this._showError(err.message);
       });
   }
@@ -6812,6 +6838,8 @@ class ClosureDataGrid extends HTMLElement {
       this._allRows = [];
       this._total = 0;
       this._currentPage = 1;
+      // The rows it asked for could not be had: it has none (see _fetchStatic)
+      this._staticLoaded = false;
     }
     this._selectedIdx = -1;
     this._selectedAbs = -1;
@@ -7274,6 +7302,14 @@ class ClosureDataGrid extends HTMLElement {
       this._detailFilters = {};
       this._detailFilters[this._detailKey] = String(masterValue);
       this._filters = { ...(this._filters || {}), ...this._detailFilters };
+      // A detail that asks for all its rows and filters them by itself asks
+      // for them once, at the first row its master gives it: from then on the
+      // key filters the rows it has. A request on its way is enough: its
+      // answer is filtered by the key the detail has when it comes
+      if (this._filtersItself() && !this._staticLoaded) {
+        if (!this._staticAsking()) this._fetchStatic();
+        return;
+      }
       this._applyFilterMode(keep);
       return;
     }
@@ -7321,6 +7357,9 @@ class ClosureDataGrid extends HTMLElement {
     }
     if (this._detailIdle) return;
     this._detailIdle = true;
+    // A request for all the rows that is on its way is dropped with the
+    // rest: the next row of the master asks for them again
+    if (this._staticAsking()) this._staticLoaded = false;
     this._fetchSeq = (this._fetchSeq || 0) + 1;
     this._fetching = false;
     this._keyFetch = 0;
@@ -7329,9 +7368,10 @@ class ClosureDataGrid extends HTMLElement {
     this._currentPage = 1;
     this._rows = [];
     this._total = 0;
-    // Rows written in the page and filtered by the key stay for the next
-    // row of the master; any others came from the master or from a server
-    if (!this._detailKey || this._detailRows || this._queryDef) this._allRows = [];
+    // Rows filtered by the key stay for the next row of the master: those
+    // written in the page, and those a detail asked for once and filters by
+    // itself. Any others came from the master or from a server
+    if (!this._detailKey || this._detailRows || (this._queryDef && !this._filtersItself())) this._allRows = [];
     this._renderPage();
     this._syncColWidths();
   }
@@ -7344,18 +7384,20 @@ class ClosureDataGrid extends HTMLElement {
     // their _allRows is empty, so local filtering would blank the grid
     const filterMode = this.getAttribute('filter') || (this._isDynamic ? 'fetch' : 'local');
     const asks = filterMode === 'fetch' && !!this._queryDef;
-    // The position goes with the request. A grid that is not dynamic and
-    // asks all the same (static with filter="fetch") starts on its first
-    // page, as it did: only the position is kept
-    const stay = keep ? { idx: keep.idx } : null;
-    if (asks && !this._isDynamic) keep = null;
     if (!keep) {
       this._currentPage = 1;
       this._selectedIdx = 0;
       this._selectedAbs = 0;
     }
     if (asks) {
-      this._fetchDynamic(false, stay);
+      // The place goes with the request. A grid that asks for all its rows
+      // (static) asks for all of them again, with the filter
+      if (this._isDynamic) {
+        this._fetchDynamic(false, keep ? { idx: keep.idx } : null);
+      } else {
+        if (keep) this._keepPlace = keep;
+        this._fetchStatic();
+      }
     } else if (filterMode === 'navigate' && this._queryDef) {
       this._navigateWithParams();
     } else {

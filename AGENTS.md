@@ -3518,6 +3518,7 @@ library.
 |---|---|
 | **Inline**  | `<g-row><g-col name="…">value</g-col></g-row>` children supply the rows |
 | **Dynamic** | a `<query-definition url="…">` child (with optional `<query-param>` mappings) declares the request; refresh on demand |
+| **Static**  | a `<query-definition>` and the `static` attribute: the grid asks for all its rows in one request, and then pages and filters them by itself — see *Static: all the rows in one request* |
 
 Dynamic requests expect JSON by default. Set `response="g-row"` on
 `<query-definition>` when the server returns `<g-row>` fragments. What
@@ -3534,7 +3535,7 @@ and the answer*.
 | `<grid-key>`        | a keyboard shortcut that acts on the selected row — see *Keyboard shortcuts*. It is not the key of a row: that is `<grid-col-pk>` |
 | `<grid-footer-buttons>` | extra buttons in the pagination footer (`side="left|center|right"`) |
 | `<grid-layout>`     | declarative container: hoists `page-size`, `min-rows`, `max-rows`, `scroll` onto the grid (child value wins over the host attribute) |
-| `<query-definition>`| dynamic-mode endpoint and defaults |
+| `<query-definition>`| where the grid asks for its rows: page by page or, in a grid with `static`, all of them in one request |
 | `<query-param>`     | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`   | markup rendered when the result set is empty |
 | `<on-fetch-error>`  | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` — see *Behaviour* |
@@ -3545,7 +3546,8 @@ and the answer*.
 
 A grid with a `<query-definition>` asks a server for its rows, one page at
 a time: when it starts, when the user goes to another page, when its filter
-changes and at every `refresh()`.
+changes and at every `refresh()`. With `static` it asks for all of them in
+one request — see *Static: all the rows in one request*.
 
 ### The request
 
@@ -3631,14 +3633,27 @@ status.
 
 ### The `filter` attribute
 
-It says what the grid does when its filter changes — the `filter-change` of
-a `<closure-filter-bar>`, or another row of its master:
+It says who filters, and so what the grid does when its filter changes —
+the `filter-change` of a `<closure-filter-bar>`, or another row of its
+master:
 
 | `filter` | Effect |
 |---|---|
-| `fetch`    | asks the server again, from the first page, with the new values in the `filter.<field>` fields. The default of a grid with a `<query-definition>` |
-| `local`    | filters the rows it has; nothing is asked. The default of a grid with no `<query-definition>` |
-| `navigate` | sends the fields of the query to its `url` as a form: the browser goes to the answer, in the window of `target` |
+| `fetch`    | the server filters: the grid asks again, from the first page, with the new values in the `filter.<field>` fields. A `static` grid asks for all its rows again. The default of a grid with a `<query-definition>` and no `static` |
+| `local`    | the grid filters the rows it has; nothing is asked. It is for a grid that has all its rows: written in the page, or `static`. The default of a grid with no `<query-definition>`, and of a `static` one |
+| `navigate` | the server filters: the grid sends the fields of the query to its `url` as a form, and the browser goes to the answer, in the window of `target` |
+
+With `local` the grid compares each field of the filter with the field of
+the same name of the row: the row stays when the two are equal or, for a
+filter field with several values, when its field is one of them. So a field
+of the filter that the rows do not have leaves no row. A filter field named
+`q` is the exception: it is not compared with a field of the row. Its text
+is looked for in every field of the row, with a column or without one, and
+the row stays when one of them contains it, upper and lower case taken as
+the same.
+
+With `fetch` and `navigate` the query has to send the fields of the filter
+(`filter.<field>`): the grid paints the rows the server answers with.
 
 A grid **starts** with the filter that is applied in the bar that points at
 it — the `default` of its fields, or what was applied in it last — if that
@@ -3649,12 +3664,66 @@ does not navigate. The filter is in the first load:
 | `filter` | At the start |
 |---|---|
 | `fetch`, `navigate` | the server filters: the first request of the grid carries the `filter.<field>` fields |
-| `local`    | the grid filters: its first paint has only the rows the filter leaves, and the first `row-select` and `row-focus` are for the first of them |
+| `local`    | the grid filters: its first paint has only the rows the filter leaves, and the first `row-select` and `row-focus` are for the first of them. A `static` grid asks for all its rows, with no `filter.<field>` field, and filters them when they come |
 
 A grid with `filter="navigate"` asks for its first page as any grid with a
 `<query-definition>` does: what navigates is a change of the filter. A bar
 that comes to the page after the grid has started is not looked at — see
 *the filter a grid starts with* in `<closure-filter-bar>`.
+
+## Static: all the rows in one request
+
+A grid with a `<query-definition>` and the `static` attribute asks for
+**all its rows in one request**, and from there on it behaves as a grid
+with its rows written in the page: it pages, filters and moves the current
+row by itself.
+
+```html
+<closure-data-grid id="orders" page-size="10" static>
+  <grid-col name="number" label="Order"></grid-col>
+  <grid-col name="status" label="Status"></grid-col>
+  <query-definition url="/orders/all"></query-definition>
+</closure-data-grid>
+```
+
+The grid posts to `/orders/all` when it starts, and shows the first ten of
+the orders that come. The page buttons, the keyboard and the mouse wheel
+show the other pages with no request.
+
+**When it asks.** When it starts, at every `refresh()`, and when the user
+comes back to the window after an action marked `return-refresh="all"`.
+Each time it asks for all its rows. `refresh()` goes back to the first
+row; the way back stays on the page and the position the user was on. A
+`static` detail asks when its master gives it a row — see *Master/detail*.
+
+**What the request carries.** The fields of the `<query-definition>`, as
+in *Dynamic mode*: the fixed `value`s, `master.row.<field>` in a detail,
+and `grid.goto_id` in the request of a `refresh({ goto })`. `grid.offset`,
+`grid.limit`, `grid.page` and `grid.page_size` are for a query that asks
+for pages: a `static` grid has no use for them. The `filter.<field>`
+fields go only where the server filters — see below.
+
+**What counts of the answer.** Its rows — `data`, or the `<g-row>` of a
+`response="g-row"` answer — and an `error`. The answer has to bring **all
+the rows**: the grid counts its pages from them. `result` is not looked at
+(`total`, `offset`, `select_index`), so the grid starts on its first row,
+and `refresh({ goto })` sends the `goto` and does not move the row. An
+`error`, or an HTTP status of error, is what it is in any grid — see *when
+the rows cannot be had* in *Behaviour*.
+
+**Who filters** is said by the `filter` attribute, as in any grid:
+
+| `filter` | In a `static` grid |
+|---|---|
+| `local` (the default) | the grid filters. No request for the rows carries a `filter.<field>` field, also when the query names one, and the grid filters the rows that come. A change of the filter asks for nothing |
+| `fetch`, `navigate` | the server filters. The requests carry the `filter.<field>` fields of the query, and the grid paints the rows that come without filtering them. With `fetch`, a change of the filter asks for all the rows again, from the first page |
+
+The `single-row` query carries its `filter.<field>` fields in every case:
+it is how the server is told what the grid shows — see *A row changed in
+place stays in the list*.
+
+`static` with no `<query-definition>` changes nothing: the rows are those
+written in the page.
 
 ## Sizing attributes
 
@@ -3734,7 +3803,7 @@ With `response="g-row"`, bundled child rows are represented with
 </g-row>
 ```
 
-For static rows that arrive in one flat list, use the same relation key.
+For rows written in the page, in one flat list, use the same relation key.
 The child applies the filter locally:
 
 ```html
@@ -3748,22 +3817,49 @@ The child applies the filter locally:
 </closure-data-grid>
 ```
 
+A detail can ask for that flat list instead of having it written: give it
+`static` and a `<query-definition>`. It asks for **all its rows once** —
+those of every row of the master — at the first row its master gives it,
+and from then on it filters them by the key at each row of the master,
+asking for nothing:
+
+```html
+<closure-data-grid id="lines" static
+                   detail-of="orders"
+                   detail-key="order_id"
+                   detail-master-key="id">
+  <grid-col name="product" label="Product"></grid-col>
+  <query-definition url="/orders/lines"></query-definition>
+</closure-data-grid>
+```
+
+The detail posts to `/orders/lines` once, and at each order shows the
+lines whose `order_id` is the `id` of that order. `refresh()` asks for
+them again. If they cannot be had, the next row of the master asks again.
+
+Without `detail-key`, a `static` detail whose query reads the row of the
+master (`master.row.<field>`) asks at each row of the master, for all the
+rows of that one.
+
 A detail shows nothing and asks for nothing while its master gives it
 nothing: the master is not in the page, it has no current row or, with
 `detail-key`, its row has no value in the master field (missing, `null` or
 empty). It has then no rows and no current row, and says so once
 (`row-select` and `row-focus` with `row: null`). A filter it is given
 meanwhile is kept and applied when the master has a row again; `refresh()`
-does nothing until then.
+does nothing until then. A `static` detail with a `detail-key` keeps the
+rows it asked for: when its master has a row again it filters them, and
+asks for nothing.
 
 When the row of the master is refreshed in place (`row-update`: its
 `refreshRow()` or `updateRow()`, the `refresh-row` event,
 `return-refresh="row"`, `mode="refresh-row"`) the detail reads it again and
 stays on the page and the position it was on; a detail that asks a server
-asks for that page. A page that is no longer there is the last one there
-is, and a position that is no longer there the last row of the page. When
-the master goes to another row, the detail starts on its first page, first
-row.
+at each row of its master asks again: for that page or, when it is
+`static`, for all its rows. A page that is no longer there is the last one
+there is, and a position that is no longer there the last row of the page.
+When the master goes to another row, the detail starts on its first page,
+first row.
 
 The master is named by its id, and the detail follows whatever grid has
 that id: one that comes to the page after the detail, or a new one put in
@@ -3859,8 +3955,9 @@ down asks once per row.
 
 ### A key kept down at the edge of a page
 
-Where the rows are all in the page, a key kept down goes on to the next
-page by itself. In a dynamic grid the next page has to be asked for:
+Where the grid has all its rows — written in the page, or asked for in one
+request (`static`) — a key kept down goes on to the next page by itself. In
+a dynamic grid the next page has to be asked for:
 
 | On the last row of the page | Effect |
 |---|---|
@@ -4179,12 +4276,14 @@ filter then:
   `setValues()` — also when the filter is the one it was;
 - when another row leaves the list (`remove`);
 - in a detail grid, when its master goes to another row or the row of its
-  master is changed in place.
+  master is changed in place;
+- in a `static` grid, when it asks for its rows again: `refresh()`, or the
+  way back from an action marked `return-refresh="all"`.
 
-It does not leave when the rows are only painted again: at `refresh()` — a
-grid whose rows are written in the page has nobody to ask —, when the grid
-goes to another page and comes back, or when another row is changed in
-place.
+It does not leave when the rows are only painted again: at the `refresh()`
+of a grid whose rows are written in the page — it has nobody to ask —, when
+the grid goes to another page and comes back, or when another row is
+changed in place.
 
 To take the row out at once, the answer of the `single-row` query says
 `remove` instead of bringing the row. In the example that query tells the
@@ -4194,8 +4293,9 @@ has just served no longer belongs to what the grid shows: when it answers
 
 Where the server filters (`filter="fetch"`) it is the server that says
 whether the row goes. The row changed in place stays, with its new data,
-until the grid asks for its rows again — another page, `refresh()`, a
-`filter-change` — and then the grid shows what the server answers.
+until the grid asks for its rows again — another page in a grid that asks
+by pages, `refresh()`, a `filter-change` — and then the grid shows what the
+server answers.
 
 > **Note — a detail fed by `detail-rows`.** There `mode="refresh-row"` asks
 > for the row of the master, and the detail reads its rows again from the
@@ -4576,7 +4676,7 @@ trivial implementation and are always loaded as a set.
 | `<g-row>`            | one row of inline data (contains `<g-col>` cells) |
 | `<g-col>`            | one cell inside `<g-row>`; `name="…"` matches a `<grid-col>` |
 | `<g-detail>`         | nested detail rows inside a `<g-row>`; `name="…"` becomes an array field |
-| `<query-definition>` | dynamic-mode endpoint: `url`, `method`, `response`, `target` and its `<query-param>` fields. With `name="single-row"`, the query that asks for one row |
+| `<query-definition>` | where the grid asks for its rows: `url`, `method`, `response`, `target` and its `<query-param>` fields. It asks page by page or, in a grid with `static`, for all the rows in one request. With `name="single-row"`, the query that asks for one row |
 | `<query-param>`      | maps an external value (filter, etc.) into a query parameter |
 | `<on-no-results>`    | markup rendered when the grid has no rows |
 | `<on-fetch-error>`   | markup rendered when the rows cannot be had: the request fails, the server answers with an HTTP status of error, or the answer carries `error` |
@@ -4778,7 +4878,7 @@ empty, or without tooltip, instead of showing the bare words of the format.
 | Attribute on a descendant | Effect |
 |---|---|
 | `return-refresh="row"` | the element takes the user to **another window** with the row on show — a `<form>` or a link with a `target`. When the user comes back to this window, the grid asks the server for that row again (its `single-row` query) |
-| `return-refresh="all"` | the same, but the grid asks for its whole page again, staying where the user was — on the last page there is, when its page is gone |
+| `return-refresh="all"` | the same, but the grid asks for its whole page again — a `static` grid, for all its rows — staying where the user was: on the last page there is, when its page is gone |
 
 ```html
 <closure-row-viewer target="users-grid">
