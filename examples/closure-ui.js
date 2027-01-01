@@ -7041,12 +7041,30 @@ class ClosureDataGrid extends HTMLElement {
   // ---
   _tagColumnMinWidth(col, th, columnCells) {
     if (!col || col.type !== 'tags' || !columnCells.length) return 0;
-    const tagWidths = columnCells.flatMap(cell => {
-      return Array.from(cell.querySelectorAll('.dg-tag')).map(tag => {
-        return Math.ceil(tag.getBoundingClientRect().width + this._horizontalPadding(cell) + 2);
-      });
-    });
+    const tagWidths = columnCells.flatMap(cell => this._tagWidths(cell));
     return Math.max(this._cellContentWidth(th), ...tagWidths, 0);
+  }
+
+  // ---
+  _tagWidths(cell) {
+    return Array.from(cell.querySelectorAll('.dg-tag')).map(tag => {
+      return Math.ceil(tag.getBoundingClientRect().width + this._horizontalPadding(cell) + 2);
+    });
+  }
+
+  // ---
+  // What one cell asks of its column: its widest tag in a column of tags,
+  // its text in any other
+  _cellFitWidth(gridCol, cell) {
+    if (gridCol && gridCol.type === 'tags') return Math.max(0, ...this._tagWidths(cell));
+    return this._cellContentWidth(cell);
+  }
+
+  // ---
+  // auto-fit is a list of words separated by commas: tells whether `word`
+  // (grow, lazy) is one of them. The attribute is read each time.
+  _autoFitHas(word) {
+    return (this.getAttribute('auto-fit') || '').toLowerCase().split(',').some(w => w.trim() === word);
   }
 
   // ---
@@ -7876,6 +7894,7 @@ class ClosureDataGrid extends HTMLElement {
 
     this._keepFocus(this._tbody);
     this._tbody.innerHTML = '';
+    this._fitWhole = null; // other rows: the next fit measures them all
 
     if (pageRows.length === 0) {
       this._selectedIdx = -1;
@@ -8282,14 +8301,28 @@ class ClosureDataGrid extends HTMLElement {
   }
 
   // ---
-  _syncColWidths() {
+  // `rowIdx`: the fit follows a change of that row of the page, in place
+  // (_repaintRow); without it, anything else
+  _syncColWidths(rowIdx) {
     if (!this._headTable) return; // headless mode
     // auto-fit="grow": a measured column keeps the widest width it has
     // measured so far (_fitMax, by column), so the columns do not shrink from
-    // one page to the next. With any other value each layout measures anew
+    // one page to the next. Without that word each layout measures anew
     // and nothing is kept. The attribute is read each time.
-    const grow = this.getAttribute('auto-fit') === 'grow';
+    const grow = this._autoFitHas('grow');
     if (!grow) this._fitMax = null;
+    // auto-fit="lazy": after a change of one row in place only the cells of
+    // that row are measured. The rest comes from the last whole fit
+    // (_fitWhole): `cols`, the width each measured column was left with, and
+    // `fill`, what the header and each row ask of each fill column. A
+    // measured column is then the widest of what it had and what the row
+    // asks now, so it does not shrink until the next whole fit; with grow,
+    // what it had is what the grid keeps (_fitMax), and the result is the
+    // one of a whole fit. With no whole fit to start from — the first paint,
+    // another page, no lazy then — this fit is a whole one.
+    const lazy = this._autoFitHas('lazy');
+    const whole = this._fitWhole;
+    this._fitWhole = null;
     if (this.hasAttribute('auto-fit')) {
       let bodyCg = this._bodyTable.querySelector('colgroup');
       if (!bodyCg) { bodyCg = document.createElement('colgroup'); this._bodyTable.prepend(bodyCg); }
@@ -8308,6 +8341,9 @@ class ClosureDataGrid extends HTMLElement {
       // with rows, nor after reset(): then it is as with any other value.
       const kept = grow && !cells.length && !!this._fitMax;
       if ((!cells.length && !kept) || !ths.length) return;
+      const rowEl = lazy && whole && rowIdx != null && cells.length && (!grow || this._fitMax) ? this._tbody.children[rowIdx] : null;
+      const rowCells = rowEl ? Array.from(rowEl.children) : null;
+      const fit = rowEl ? whole : { cols: [], fill: {} };
       if (grow && !this._fitMax) this._fitMax = [];
       let headCg = this._headTable.querySelector('colgroup');
       if (!headCg) { headCg = document.createElement('colgroup'); this._headTable.prepend(headCg); }
@@ -8318,24 +8354,44 @@ class ClosureDataGrid extends HTMLElement {
       // Batch-measure every header + body cell once (single reflow) so the
       // per-column _cellContentWidth calls below read from cache.
       this._widthCache = this._measureCellWidths(
-        kept ? ths : ths.concat(Array.from(this._bodyTable.querySelectorAll('tbody td')))
+        rowCells || (kept ? ths : ths.concat(Array.from(this._bodyTable.querySelectorAll('tbody td'))))
       );
       const widths = this._cols.map((gridCol, idx) => {
         const cssWidth = this._cssLength(gridCol.width);
         if (cssWidth) return cssWidth;
         if (fillIdxs.includes(idx)) return '';
-        let width = this._autoFitColumnWidth(idx, ths, gridCol, kept);
+        let width = rowCells
+          ? Math.max((grow ? this._fitMax[idx] : fit.cols[idx]) || 0, this._cellFitWidth(gridCol, rowCells[idx]))
+          : this._autoFitColumnWidth(idx, ths, gridCol, kept);
         // What is kept is what was measured, here, before the few pixels of
         // the borders are taken off below: they must not feed it. A measure
         // of nothing (a grid that is not shown) lowers nothing.
         if (grow) width = this._fitMax[idx] = Math.max(width, this._fitMax[idx] || 0);
+        fit.cols[idx] = width;
         return width + 'px';
       });
       const fixedWidth = widths.reduce((sum, width, idx) => {
         if (!width || fillIdxs.includes(idx) || !width.endsWith('px')) return sum;
         return sum + parseFloat(width);
       }, 0);
-      const fillContentWidth = fillIdxs.reduce((sum, idx) => sum + this._autoFitColumnWidth(idx, ths, this._cols[idx], kept), 0);
+      const fillContentWidth = fillIdxs.reduce((sum, idx) => {
+        const gridCol = this._cols[idx];
+        if (!lazy || kept) return sum + this._autoFitColumnWidth(idx, ths, gridCol, kept);
+        // The text of a fill column counts whole, as in any fit: what the
+        // header and each row ask of it is kept, and the row that changed
+        // asks anew
+        if (rowCells) {
+          fit.fill[idx].rows[rowIdx] = this._cellFitWidth(gridCol, rowCells[idx]);
+        } else {
+          const columnCells = Array.from(this._tbody.querySelectorAll('tr td:nth-child(' + (idx + 1) + ')'));
+          fit.fill[idx] = {
+            head: Math.max(this._cellContentWidth(ths[idx]), this._buttonColumnMinWidth(gridCol, ths[idx], columnCells)),
+            rows: columnCells.map(cell => this._cellFitWidth(gridCol, cell)),
+          };
+        }
+        return sum + Math.max(fit.fill[idx].head, ...fit.fill[idx].rows);
+      }, 0);
+      if (lazy && !kept) this._fitWhole = fit;
       this._widthCache = null; // measurements consumed; don't hold stale cell refs
       const gridWidth = Math.floor(this._bodyWrap.clientWidth || this._wrap.clientWidth || this.clientWidth);
       const fillAvailable = Math.max(0, gridWidth - fixedWidth);
@@ -9047,7 +9103,7 @@ class ClosureDataGrid extends HTMLElement {
     }
     this._keepFocus(oldTr);
     oldTr.replaceWith(tr);
-    this._syncColWidths(); // re-fit columns (auto-fit only; no-op otherwise)
+    this._syncColWidths(i); // re-fit columns (auto-fit only; no-op otherwise)
   }
 
   // ---
@@ -9232,10 +9288,10 @@ class ClosureDataGrid extends HTMLElement {
   // to the rows on screen; from there they grow as before. Nothing else
   // forgets them. With no row of data on screen nothing is kept, and the
   // page is left as plain auto-fit leaves it. It asks for no rows, moves no
-  // row and says nothing. Without auto-fit="grow" there is nothing to forget.
+  // row and says nothing. Without grow in auto-fit there is nothing to forget.
   reset() {
     this._fitMax = null;
-    if (this.getAttribute('auto-fit') === 'grow') this._syncColWidths();
+    if (this._autoFitHas('grow')) this._syncColWidths();
   }
 }
 

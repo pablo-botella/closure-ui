@@ -4041,7 +4041,7 @@ stands for a double click on a row, which selects that row first.
 | `updateRow(data)`      | re-render the **selected** row in place from `data` (merged onto it) — no reload; no-op if nothing is selected. The row stays in the list — see *A row changed in place stays in the list* |
 | `refreshRow(row)`      | ask the server for one row with the `single-row` query and put the answer in its place; with no argument, the selected row — see *Refreshing one row from the server* |
 | `expectReturn(mode, row)` | an action that opens another window was launched for `row`: when this window gets the user back, `refreshRow(row)` (`mode` `"row"`) or the page asked for again in place (`"all"`). A `<closure-row-viewer>` calls it for its `return-refresh` children |
-| `reset()`              | with `auto-fit="grow"`: forget the widths the columns keep and fit them to the rows on screen — see *Column sizing*. It asks for no rows and moves no row |
+| `reset()`              | with `grow` in `auto-fit`: forget the widths the columns keep and fit them to the rows on screen — see *Column sizing*. It asks for no rows and moves no row |
 | `.selectedRow` (getter)| the currently selected row object, or `null` |
 
 ## Events
@@ -4565,8 +4565,50 @@ Nothing makes a grid forget them by itself. `reset()` does: it forgets the
 widths and fits the columns to the rows on screen, and from there they grow
 as before. A `<response-item type="reset-form">` aimed at the grid calls it.
 
-Any other value of `auto-fit`, or none, is plain `auto-fit`: the columns
-are measured at every page and nothing is kept.
+A row changed in place — `updateRow()`, `refreshRow()`, the `refresh-row`
+event, an action with `mode="refresh-row"`, the way back from one marked
+`return-refresh="row"` — makes an `auto-fit` grid measure every cell on
+screen again, as any other change of its rows does. `auto-fit="lazy"` makes
+it measure the cells of that row only. It is for a long page where rows are
+marked one after another: each mark then costs the cells of one row,
+whatever the number of rows on screen.
+
+```html
+<closure-data-grid id="orders" page-size="200" auto-fit="lazy">
+  <grid-col name="number" label="Order"></grid-col>
+  <grid-col name="status" label="Status"></grid-col>
+  <grid-col name="note"   label="Note" fill></grid-col>
+  <grid-key key="space" mode="refresh-row" url="/orders/serve" bind="id"></grid-key>
+  <query-definition url="/orders/page"></query-definition>
+  <query-definition name="single-row" url="/orders/one">
+    <query-param name="id" bind="row.id"></query-param>
+  </query-definition>
+</closure-data-grid>
+```
+
+The space bar serves the current order. When its row comes back the grid
+measures the three cells of that row, and not the six hundred of the page.
+
+`lazy` acts on a row changed in place, and on nothing else. There a
+measured column is left with the wider of the width it had and the width
+the changed row asks for: it grows when the row needs more room and it does
+not shrink, also when the row that made it that wide is short now. The
+`fill` column takes what is left, as always. Every other fit is the one of
+plain `auto-fit` — another page, a filter, a reload (`refresh()`,
+`return-refresh="all"`), a row that leaves the list, the grid being resized:
+it measures every cell on screen, and there the columns can shrink.
+
+The two values go together, separated by a comma and in any order:
+`auto-fit="grow,lazy"`. Such a grid has, in every case, the widths it would
+have with `auto-fit="grow"` — a column that only grows does not shrink at a
+changed row either — and measures only the changed row where `lazy` does.
+`reset()` works in it as with `grow`.
+
+`auto-fit` is read as a list of words separated by commas; the spaces
+around a word and its case do not count. `grow` and `lazy` are the words
+it knows, and any other word is ignored. So an `auto-fit` with neither of
+them, or with no value, is plain `auto-fit`: the columns are measured at
+every fit and nothing is kept.
 
 ## CSS Variables
 
